@@ -1439,7 +1439,7 @@ const WELCOME_MAIL_ID = 'mirage_welcome_5000_v1';
 const MAIL_CATALOG = [
   {
     _id: WELCOME_MAIL_ID,
-    type: 3, // E_MaiBox_PayloadType::Item
+    type: 'getItem',
     updatedAt: '2026-12-26T00:00:00.000Z',
     createdAt: '2026-12-26T00:00:00.000Z',
     expiredAt: '2030-01-01T00:00:00.000Z',
@@ -1456,9 +1456,9 @@ const MAIL_CATALOG = [
       }
     ],
     items: [
-      { itemCode: 'Coin', amount: 5000 },
-      { itemCode: 'Amulet', amount: 5000 },
-      { itemCode: 'Amethyst', amount: 5000 }
+      { itemCode: 'coin', amount: 5000 },
+      { itemCode: 'amulet', amount: 5000 },
+      { itemCode: 'amethyst', amount: 5000 }
     ]
   }
 ];
@@ -1473,28 +1473,32 @@ function getMailStateSets(player) {
 
 function buildMailboxItems(player) {
   const { claimed, read, deleted } = getMailStateSets(player);
+  const playerId = String(player?.steamId || player?.playerId || '');
   return MAIL_CATALOG
     .filter((mail) => !deleted.has(mail._id))
     .map((mail) => {
       const isClaim = claimed.has(mail._id);
       const isRead = read.has(mail._id) || isClaim;
+      const items = mail.items.map((it) => ({
+        itemCode: it.itemCode,
+        amount: it.amount
+      }));
       return {
         _id: mail._id,
-        id: mail._id,
-        mailId: mail._id,
+        playerId,
         type: mail.type,
         isRead,
+        isClaim,
         updatedAt: mail.updatedAt,
-        createdAt: mail.createdAt,
-        expiredAt: mail.expiredAt,
         message: mail.message,
+        payload: {
+          message: mail.message[0]?.description || '',
+          items
+        },
         getItem: {
           isClaim,
           payload: {
-            items: mail.items.map((it) => ({
-              itemCode: it.itemCode,
-              amount: it.amount
-            }))
+            items
           }
         }
       };
@@ -1535,14 +1539,34 @@ function computeMailRewardInc(mails) {
   return { inc, rewards };
 }
 
+function buildMailboxResponse(player, extra = {}) {
+  const mailbox = buildMailboxItems(player);
+  const balance = player ? currencyService.buildBalanceObject(player) : {};
+  return {
+    status: 1,
+    error: null,
+    ...extra,
+    ...balance,
+    data: {
+      player: {
+        mailbox
+      },
+      mailbox,
+      ...(extra.data || {})
+    },
+    notify: {
+      data: mailbox
+    }
+  };
+}
+
 router.all(['/mailbox/get', '/mailbox/list'], async (req, res) => {
   let player = null;
   if (getDBStatus().connected) {
     const resolved = await resolvePlayerByToken(req);
     player = resolved.player || null;
   }
-  const mails = buildMailboxItems(player);
-  return res.json({ status: 1, error: null, data: mails, mails });
+  return res.json(buildMailboxResponse(player));
 });
 
 router.all('/mailbox/read', async (req, res) => {
@@ -1573,11 +1597,7 @@ router.all('/mailbox/read', async (req, res) => {
     ).lean();
   }
 
-  return res.json({
-    status: 1,
-    error: null,
-    data: buildMailboxItems(updated || player)
-  });
+  return res.json(buildMailboxResponse(updated || player));
 });
 
 async function handleMailboxClaim(req, res, claimAll = false) {
@@ -1594,19 +1614,10 @@ async function handleMailboxClaim(req, res, claimAll = false) {
   });
 
   if (candidates.length === 0) {
-    const balance = currencyService.buildBalanceObject(player);
-    return res.json({
-      status: 1,
-      error: null,
+    return res.json(buildMailboxResponse(player, {
       message: 'No unclaimed rewards.',
-      ...balance,
-      data: {
-        claimed: true,
-        rewards: [],
-        mails: buildMailboxItems(player),
-        ...balance
-      }
-    });
+      data: { claimed: true, rewards: [] }
+    }));
   }
 
   const idsToClaim = candidates.map((m) => m._id);
@@ -1629,21 +1640,11 @@ async function handleMailboxClaim(req, res, claimAll = false) {
   ).lean();
 
   const finalPlayer = updated || player;
-  const balance = currencyService.buildBalanceObject(finalPlayer);
-  return res.json({
-    status: 1,
-    error: null,
+  return res.json(buildMailboxResponse(finalPlayer, {
     message: 'Rewards claimed.',
-    ...balance,
     rewards,
-    data: {
-      claimed: true,
-      claimedIds: idsToClaim,
-      rewards,
-      mails: buildMailboxItems(finalPlayer),
-      ...balance
-    }
-  });
+    data: { claimed: true, claimedIds: idsToClaim, rewards }
+  }));
 }
 
 router.all('/mailbox/claim', (req, res) => handleMailboxClaim(req, res, false));
@@ -1688,12 +1689,7 @@ router.all('/mailbox/delete', async (req, res) => {
     ).lean();
   }
 
-  return res.json({
-    status: 1,
-    error: null,
-    deletedIds: idsToDelete,
-    data: buildMailboxItems(updated || player)
-  });
+  return res.json(buildMailboxResponse(updated || player, { deletedIds: idsToDelete }));
 });
 
 // Extended HSHO subsystem routes
