@@ -244,7 +244,9 @@ function ensureDefaultSkinsOnSlots(slots = {}) {
   for (const key of ['hunterSlot', 'survivorSlot']) {
     if (!Array.isArray(normalized[key])) continue;
     const isHunter = key === 'hunterSlot';
-    normalized[key] = normalized[key].map((slot) => {
+    normalized[key] = normalized[key]
+      .filter((slot) => slot?.character !== 'Survivor_Tim_Tutorial')
+      .map((slot) => {
       if (!slot || typeof slot !== 'object' || !slot.character) return slot;
       const template = isHunter
         ? buildHunterSlotEntry(slot.character, defaultSkins)
