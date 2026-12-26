@@ -2,7 +2,8 @@ const crypto = require('crypto');
 const Player = require('../models/Player');
 const ServerInfo = require('../models/ServerInfo');
 const { getDBStatus } = require('../config/db');
-const { isFreeAllEnabled, loadCatalog } = require('./inventoryService');
+const { isFreeAllEnabled, loadCatalog, getDefaultPlayerInventory } = require('./inventoryService');
+const { buildBalanceObject, repairPlayerCurrencies } = require('./currencyService');
 
 function getSessionTTLMs() {
   const hours = Number.parseFloat(process.env.SESSION_TTL_HOURS || '24');
@@ -188,12 +189,14 @@ async function loginStarter(payload = {}, headers = {}) {
         IsDevOnline: doc.IsDevOnline ?? false
       };
     }
-    if (player) playerData = player;
+    if (player) {
+      await repairPlayerCurrencies({ _id: player._id }, player).catch(() => false);
+      playerData = player;
+    }
   }
 
-  const coinVal = playerData.coin ?? 5000;
-  const gemVal = playerData.amethyst ?? 5000;
-  const tokenVal = playerData.amulet ?? 5000;
+  const balance = buildBalanceObject(playerData);
+  const { coin: coinVal, gem: gemVal, token: tokenVal } = balance;
   const levelVal = playerData.level ?? 100;
   const expVal = playerData.exp ?? 999999;
   const playerIdVal = playerData.playerId || cleanSteamId;
@@ -251,6 +254,7 @@ async function loginStarter(payload = {}, headers = {}) {
     exp: expVal,
     Level: levelVal,
     Exp: expVal,
+    ...balance,
     role: playerData.role || 'survivor',
     profile: savedProfile,
     characterSlot: savedSlots,
@@ -259,7 +263,8 @@ async function loginStarter(payload = {}, headers = {}) {
     playerRecord: playerData.playerRecord || { survivor: {}, hunter: {} },
     immortalData: playerData.immortalData || DEFAULT_IMMORTAL_DATA,
     inventory: {
-      characters: characterIds
+      ...getDefaultPlayerInventory(),
+      ...(playerData.inventory || {})
     },
     isOnline: true,
     lastOnline: now.toISOString()
@@ -281,6 +286,7 @@ async function loginStarter(payload = {}, headers = {}) {
     GSID: playerIdVal,
     Name: displayNameVal,
     displayName: displayNameVal,
+    ...balance,
     Player: {
       GSID: playerIdVal,
       displayName: displayNameVal
@@ -323,6 +329,7 @@ async function loginStarter(payload = {}, headers = {}) {
       GSID: playerIdVal,
       Name: displayNameVal,
       displayName: displayNameVal,
+      ...balance,
       Player: {
         GSID: playerIdVal,
         displayName: displayNameVal

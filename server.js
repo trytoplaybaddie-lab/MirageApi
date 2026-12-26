@@ -18,6 +18,7 @@ const playerRoutes = require('./src/routes/playerRoutes');
 const liveRoutes = require('./src/routes/liveRoutes');
 const logApiRoutes = require('./src/routes/logApiRoutes');
 const gameDataController = require('./src/controllers/gameDataController');
+const { repairAllPlayerCurrencies } = require('./src/services/currencyService');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -84,6 +85,13 @@ let server;
 
 async function start() {
   await connectDB();
+  // Repair legacy player documents with 0 / missing Coin, Gem, Token balances
+  repairAllPlayerCurrencies()
+    .then((count) => {
+      if (count > 0) console.log(`[Mirage API] Repaired currencies for ${count} player document(s).`);
+    })
+    .catch((err) => console.warn('[Mirage API] Currency repair skipped:', err.message));
+
   server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`[Mirage API] Listening on http://0.0.0.0:${PORT}`);
   });

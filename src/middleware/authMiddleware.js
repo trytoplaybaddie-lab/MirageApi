@@ -1,6 +1,7 @@
 const Player = require('../models/Player');
 const { getDBStatus } = require('../config/db');
 const { sendError } = require('../utils/response');
+const { repairPlayerCurrencies } = require('../services/currencyService');
 
 function requireAdminKey(req, res, next) {
   const configuredKey = process.env.ADMIN_API_KEY;
@@ -72,6 +73,7 @@ async function resolvePlayerByToken(req) {
       if (player.sessionExpiresAt && player.sessionExpiresAt.getTime() <= Date.now()) {
         return { error: 'AUTH_TOKEN_EXPIRED', message: 'session_token has expired.' };
       }
+      await repairPlayerCurrencies({ _id: player._id }, player).catch(() => false);
       return { player, token };
     }
   }
@@ -83,6 +85,7 @@ async function resolvePlayerByToken(req) {
       $or: [{ steamId }, { playerId: steamId }]
     });
     if (player) {
+      await repairPlayerCurrencies({ _id: player._id }, player).catch(() => false);
       return { player, token: token || null, resolvedBy: 'steamId' };
     }
   }

@@ -8,6 +8,7 @@ const CATALOG_PATH = path.join(INVENTORY_DIR, 'catalog.json');
 
 let _cachedCatalog = null;
 let _cachedMtimeMs = 0;
+let _cachedDefaults = null;
 
 function isFreeAllEnabled() {
   return process.env.FREE_ALL_ITEMS !== 'false';
@@ -149,6 +150,33 @@ function getAllItemsGrouped() {
   };
 }
 
+// Lightweight, cached default player inventory for the login/authen response
+// so client widgets see every unlocked item immediately (~70 KB of short codes).
+function getDefaultPlayerInventory() {
+  const catalog = loadCatalog();
+  if (_cachedDefaults && _cachedDefaults.catalog === catalog) {
+    return _cachedDefaults.value;
+  }
+
+  const grouped = {};
+  for (const item of catalog) {
+    const key = PLURAL_KEY_MAP[item.category] || item.category;
+    if (!grouped[key]) grouped[key] = [];
+    grouped[key].push(item.itemId);
+  }
+  grouped.perks = [...(grouped.perkActive || []), ...(grouped.perkPassive || [])];
+
+  const value = {
+    unlockAll: isFreeAllEnabled(),
+    price: 0,
+    totalCount: catalog.length,
+    items: catalog.map((i) => i.itemId),
+    ...grouped
+  };
+  _cachedDefaults = { catalog, value };
+  return value;
+}
+
 async function getPlayerInventory(playerId) {
   const cleanPlayerId = String(playerId).trim();
   const catalog = loadCatalog();
@@ -220,6 +248,7 @@ module.exports = {
   loadCatalog,
   getItemsByCategory,
   getAllItemsGrouped,
+  getDefaultPlayerInventory,
   getPlayerInventory,
   unlockAllItemsInDB
 };

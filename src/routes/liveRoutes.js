@@ -6,6 +6,8 @@ const ServerInfo = require('../models/ServerInfo');
 const { getDBStatus } = require('../config/db');
 const authService = require('../services/authService');
 const inventoryService = require('../services/inventoryService');
+const currencyService = require('../services/currencyService');
+const saveDataService = require('../services/saveDataService');
 const matchmakingService = require('../services/matchmakingService');
 const liveExtendedRoutes = require('./liveExtendedRoutes');
 const { resolvePlayerByToken } = require('../middleware/authMiddleware');
@@ -184,39 +186,44 @@ router.all('/player/inventory/getAll', async (req, res) => {
   for (const item of catalog) {
     const key = catMap[item.category];
     if (!key) continue;
-    const qty = item.category === 'consumable' || item.category === 'offering' || item.category === 'ritual'
-      ? defaultQty
-      : 1;
-    byCat[key].push({
-      id: item.itemId,
-      itemId: item.itemId,
-      quantity: qty,
-      owned: true,
-      unlocked: true
-    });
+    byCat[key].push(item.itemId);
   }
 
   byCat.perks = [...byCat.perkActive, ...byCat.perkPassive];
-  const characterIds = byCat.characters.map((x) => x.itemId);
-  const flatItems = catalog.map((i) => ({
-    id: i.itemId,
-    itemId: i.itemId,
-    shortCode: i.itemId,
-    category: i.category,
-    quantity: i.category === 'consumable' || i.category === 'offering' || i.category === 'ritual' ? defaultQty : 1,
-    owned: true,
-    unlocked: true
-  }));
+  // Capitalized category names read by HSURGameInstance RefreshInventory* / LocalInventory
+  Object.assign(byCat, {
+    Backs: byCat.backs,
+    Bundles: byCat.bundles,
+    Characters: byCat.characters,
+    CosmeticItems: byCat.cosmetics,
+    Costumes: byCat.costumes,
+    CurseItems: byCat.curserelic,
+    Effects: byCat.effects,
+    Emotes: byCat.emotes,
+    Heads: byCat.heads,
+    ImmortalItems: byCat.curserelic,
+    Items: byCat.consumables,
+    Lootboxs: byCat.bundles,
+    Offering: byCat.offerings,
+    Perks: byCat.perks,
+    Poses: byCat.poses,
+    Profiles: byCat.profiles,
+    RelicItems: byCat.curserelic,
+    Rituals: byCat.rituals,
+    Skins: byCat.skins,
+    Stickers: byCat.stickers,
+    Talisman: byCat.talismans,
+    Currency: byCat.currencies,
+    defaultQuantity: defaultQty
+  });
+  const characterIds = byCat.characters;
+  const flatItems = catalog.map((i) => i.itemId);
 
-  let coinVal = 5000;
-  let gemVal = 5000;
-  let tokenVal = 5000;
+  let balance = currencyService.buildBalanceObject(null);
   if (getDBStatus().connected) {
     const resolved = await resolvePlayerByToken(req);
     if (resolved.player) {
-      coinVal = resolved.player.coin ?? 5000;
-      gemVal = resolved.player.amethyst ?? 5000;
-      tokenVal = resolved.player.amulet ?? 5000;
+      balance = currencyService.buildBalanceObject(resolved.player);
     }
   }
 
@@ -225,39 +232,32 @@ router.all('/player/inventory/getAll', async (req, res) => {
     unlockAll: true,
     price: 0,
     totalCount: catalog.length,
-    coin: coinVal,
-    gem: gemVal,
-    token: tokenVal,
-    amethyst: gemVal,
-    amulet: tokenVal,
-    Coin: coinVal,
-    Gem: gemVal,
-    Token: tokenVal,
-    PlayerBalance: { Coin: coinVal, Gem: gemVal, Token: tokenVal },
+    ...balance,
     CharacterList: characterIds,
     items: flatItems,
-    data: byCat
+    inventoryByCategory: byCat,
+    data: { ...byCat, ...balance, CharacterList: characterIds },
+    player: { CharacterList: characterIds, inventory: { characters: characterIds }, ...balance }
   });
 });
 
 // Fast, complete item list (~280 KB instead of 4,182 KB)
+let _listAllJsonCache = null;
+let _listAllCatalogRef = null;
 function handleListAllItems(_req, res) {
   const catalog = inventoryService.loadCatalog();
-  const compactList = catalog.map((i) => ({
-    id: i.itemId,
-    itemId: i.itemId,
-    shortCode: i.itemId,
-    category: i.category,
-    price: 0,
-    unlocked: true
-  }));
-  return res.status(200).json({
-    status: 1,
-    unlockAll: true,
-    totalCount: compactList.length,
-    items: compactList,
-    data: compactList
-  });
+  if (!_listAllJsonCache || _listAllCatalogRef !== catalog) {
+    const compactList = catalog.map((i) => i.itemId);
+    _listAllJsonCache = JSON.stringify({
+      status: 1,
+      unlockAll: true,
+      totalCount: compactList.length,
+      items: compactList,
+      data: compactList
+    });
+    _listAllCatalogRef = catalog;
+  }
+  return res.status(200).type('application/json').send(_listAllJsonCache);
 }
 router.all('/item/listall', handleListAllItems);
 router.all('/ilem/listall', handleListAllItems);
@@ -336,21 +336,9 @@ router.all('/player/characterslot/edit', async (req, res, next) => {
     const player = await getPlayerFromRequest(req, res);
     if (!player) return;
 
-    const cleaned = { ...body };
-    delete cleaned.session_token;
-    delete cleaned.sessionToken;
-    delete cleaned.token;
-
-    const nextSlots = cleaned.slots !== undefined
-      ? cleaned.slots
-      : (cleaned.characterSlot !== undefined ? cleaned.characterSlot : cleaned);
-
-    const update = {
-      characterSlot: nextSlots,
-      lastOnline: new Date()
-    };
-    if (cleaned.role === 'survivor' || cleaned.role === 'hunter') {
-      update.role = cleaned.role;
+    const update = saveDataService.extractSaveUpdate(body, player);
+    if (update.characterSlot === undefined) {
+      update.characterSlot = body;
     }
 
     await Player.findOneAndUpdate(
@@ -369,6 +357,60 @@ router.all('/player/characterslot/edit', async (req, res, next) => {
   }
 });
 
+// ---------- FULL PLAYER SAVE DATA (PERSISTED IN MONGODB) ----------
+// Game save payloads (characterSlot, currencies, profile, stickers, play records,
+// immortal items, custom saveData blob) are stored on the player document.
+async function handleSaveLoad(req, res, next) {
+  try {
+    const player = await getPlayerFromRequest(req, res);
+    if (!player) return;
+    return res.status(200).json(saveDataService.buildSaveDocument(player));
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function handleSaveWrite(req, res, next) {
+  try {
+    const player = await getPlayerFromRequest(req, res);
+    if (!player) return;
+    const update = saveDataService.extractSaveUpdate(req.body || {}, player);
+    await Player.findOneAndUpdate(
+      { steamId: player.steamId },
+      { $set: update },
+      { new: false }
+    );
+    const saved = await Player.findOne({ steamId: player.steamId }).lean();
+    return res.status(200).json({
+      ...saveDataService.buildSaveDocument(saved || player),
+      message: 'save data updated'
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+router.get(['/player/save/get', '/player/save/load', '/player/data/get', '/player/savedata/get', '/player/save', '/player/data'], handleSaveLoad);
+router.all(['/player/save/get', '/player/save/load', '/player/data/get', '/player/savedata/get'], handleSaveLoad);
+
+router.post(['/player/save/set', '/player/save/save', '/player/save/update', '/player/data/save', '/player/data/set', '/player/savedata/set', '/player/savedata/save', '/player/save', '/player/data'], handleSaveWrite);
+router.put(['/player/save/set', '/player/save/save', '/player/save/update', '/player/data/save', '/player/data/set', '/player/savedata/set', '/player/savedata/save', '/player/save', '/player/data'], handleSaveWrite);
+
+router.all(['/player/gameplay/save', '/player/gameplay/load'], async (req, res, next) => {
+  try {
+    const player = await getPlayerFromRequest(req, res);
+    if (!player) return;
+    if (req.path.endsWith('/save') && req.body && Object.keys(req.body).length > 1) {
+      const update = saveDataService.extractSaveUpdate(req.body, player);
+      await Player.findOneAndUpdate({ steamId: player.steamId }, { $set: update });
+    }
+    const saved = await Player.findOne({ steamId: player.steamId }).lean();
+    return res.status(200).json(saveDataService.buildSaveDocument(saved || player));
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.all('/player/profile/get', async (req, res) => {
   if (getDBStatus().connected) {
     const resolved = await resolvePlayerByToken(req);
@@ -379,15 +421,13 @@ router.all('/player/profile/get', async (req, res) => {
           steamId: resolved.player.steamId,
           displayName: resolved.player.displayName || resolved.player.username,
           profile: resolved.player.profile || {},
-          Coin: resolved.player.coin ?? 5000,
-          Gem: resolved.player.amethyst ?? 5000,
-          Token: resolved.player.amulet ?? 5000,
+          ...currencyService.buildBalanceObject(resolved.player),
           stickerSlot: resolved.player.stickerSlot || {}
         }
       });
     }
   }
-  return res.status(200).json({ status: 1, data: { profile: {}, Coin: 5000, Gem: 5000, Token: 5000 } });
+  return res.status(200).json({ status: 1, data: { profile: {}, ...currencyService.buildBalanceObject(null) } });
 });
 
 router.all('/player/profile/edit', async (req, res, next) => {
@@ -445,75 +485,45 @@ router.all('/player/sticker/edit', async (req, res, next) => {
 });
 
 router.all('/player/playerstat/get', async (req, res) => {
-  let coinVal = 5000;
-  let gemVal = 5000;
-  let tokenVal = 5000;
+  let balance = currencyService.buildBalanceObject(null);
   let playerRecord = {};
   if (getDBStatus().connected) {
     const resolved = await resolvePlayerByToken(req);
     if (resolved.player) {
-      coinVal = resolved.player.coin ?? 5000;
-      gemVal = resolved.player.amethyst ?? 5000;
-      tokenVal = resolved.player.amulet ?? 5000;
+      balance = currencyService.buildBalanceObject(resolved.player);
       playerRecord = resolved.player.playerRecord || {};
     }
   }
   return res.status(200).json({
     status: 1,
-    coin: coinVal,
-    gem: gemVal,
-    token: tokenVal,
-    amethyst: gemVal,
-    amulet: tokenVal,
-    Coin: coinVal,
-    Gem: gemVal,
-    Token: tokenVal,
+    ...balance,
+    Level: 100,
+    Exp: 999999,
+    level: 100,
+    exp: 999999,
     data: {
       playerRecord,
-      coin: coinVal,
-      gem: gemVal,
-      token: tokenVal,
-      amethyst: gemVal,
-      amulet: tokenVal,
-      Coin: coinVal,
-      Gem: gemVal,
-      Token: tokenVal
+      ...balance,
+      Level: 100,
+      Exp: 999999,
+      level: 100,
+      exp: 999999
     }
   });
 });
 
 router.all('/player/gethan', async (req, res) => {
-  let coinVal = 5000;
-  let gemVal = 5000;
-  let tokenVal = 5000;
+  let balance = currencyService.buildBalanceObject(null);
   if (getDBStatus().connected) {
     const resolved = await resolvePlayerByToken(req);
     if (resolved.player) {
-      coinVal = resolved.player.coin ?? 5000;
-      gemVal = resolved.player.amethyst ?? 5000;
-      tokenVal = resolved.player.amulet ?? 5000;
+      balance = currencyService.buildBalanceObject(resolved.player);
     }
   }
   return res.status(200).json({
     status: 1,
-    coin: coinVal,
-    gem: gemVal,
-    token: tokenVal,
-    amethyst: gemVal,
-    amulet: tokenVal,
-    Coin: coinVal,
-    Gem: gemVal,
-    Token: tokenVal,
-    data: {
-      coin: coinVal,
-      gem: gemVal,
-      token: tokenVal,
-      amethyst: gemVal,
-      amulet: tokenVal,
-      Coin: coinVal,
-      Gem: gemVal,
-      Token: tokenVal
-    }
+    ...balance,
+    data: { ...balance }
   });
 });
 
@@ -521,76 +531,141 @@ router.all('/player/gethan', async (req, res) => {
 
 function inferTagsForItem(itemId, category) {
   const id = String(itemId || '');
-  const tags = [String(category || 'item').toLowerCase()];
-  if (id.includes('Hunter_') || id.includes('_Hun_') || id.includes('Warden')) tags.push('hunter', 'warden');
-  if (id.includes('Survivor_') || id.includes('_Sur_') || id.includes('Visitor')) tags.push('survivor', 'visitor');
-  if (category === 'character') tags.push('character');
-  if (category === 'skin' || category === 'costume') tags.push('skin', 'costume');
-  if (category === 'effect') tags.push('effect', 'summon');
-  if (category === 'perk_active' || category === 'perk_passive') tags.push('perk');
-  if (category === 'bundle') tags.push('bundle');
-  return [...new Set(tags)];
+  const lower = id.toLowerCase();
+  const cat = String(category || 'item').toLowerCase();
+  const tags = new Set([cat]);
+
+  const isHunter = lower.includes('hunter') || lower.includes('warden') || lower.includes('_hun_');
+  const isSurvivor = lower.includes('survivor') || lower.includes('visitor') || lower.includes('_sur_');
+  if (isHunter) {
+    tags.add('hunter');
+    tags.add('warden');
+  }
+  if (isSurvivor) {
+    tags.add('survivor');
+    tags.add('visitor');
+  }
+
+  if (cat === 'character') tags.add('character');
+  if (cat === 'skin' || cat === 'costume') {
+    tags.add('skin');
+    tags.add('costume');
+  }
+  if (cat === 'effect') {
+    tags.add('effect');
+    tags.add('summon');
+  }
+  const isPerk = cat === 'perk_active' || cat === 'perk_passive' ||
+    /^(pa|pp|ga_pa|ga_pp)_/i.test(id) || lower.includes('perk');
+  if (isPerk) {
+    tags.add('perk');
+    if (cat === 'perk_active') tags.add('perkactive');
+    if (cat === 'perk_passive') tags.add('perkpassive');
+    if (isHunter) tags.add('perkhunter');
+    if (isSurvivor) tags.add('perksurvivor');
+  }
+  if (cat === 'bundle') tags.add('bundle');
+
+  // Combined tags requested by StoreManagerComponent (e.g. "characterhunter", "perkhunter")
+  for (const base of [...tags]) {
+    if (!['character', 'effect', 'perk', 'skin', 'costume', 'bundle'].includes(base)) continue;
+    if (isHunter) tags.add(`${base}hunter`);
+    if (isSurvivor) tags.add(`${base}survivor`);
+  }
+  return [...tags];
 }
 
 function buildVirtualGood(itemId, category) {
   return {
-    id: itemId,
-    itemId,
     shortCode: itemId,
-    name: itemId,
-    description: '',
+    id: itemId,
     category,
-    type: category,
     tags: inferTagsForItem(itemId, category),
     price: 0,
-    currency: 'COIN',
     currencyCosts: { COIN: 0, GEM: 0, TOKEN: 0 },
     isFree: true,
-    unlocked: true,
-    owned: true,
-    maxQuantity: 1,
-    propertySet: { itemId, category, isFree: true }
+    unlocked: true
   };
 }
 
+const _productCache = new Map();
+let _productCatalogRef = null;
+
 function getAllStoreProducts(filterTags = null) {
   const raw = inventoryService.loadCatalog();
-  // Include characters, skins, bundles, effects, perks, costumes for full store/filter coverage
-  const storeCats = new Set(['character', 'bundle', 'effect', 'skin', 'costume', 'perk_active', 'perk_passive']);
-  const selected = raw.filter((i) => storeCats.has(i.category));
-  let products = selected.map((i) => buildVirtualGood(i.itemId, i.category));
+  if (_productCatalogRef !== raw) {
+    _productCache.clear();
+    _productCatalogRef = raw;
+  }
+  const cacheKey = JSON.stringify(filterTags || []);
+  if (_productCache.has(cacheKey)) return _productCache.get(cacheKey);
+
+  let products = raw.map((i) => buildVirtualGood(i.itemId, i.category));
 
   if (Array.isArray(filterTags) && filterTags.length > 0) {
-    const wanted = filterTags.map((t) => String(t).toLowerCase()).filter((t) => t && t !== 'all');
+    const wanted = filterTags
+      .flatMap((t) => String(t).toLowerCase().split(/[\s+,]+/))
+      .filter((t) => t && t !== 'all');
     if (wanted.length > 0) {
       products = products.filter((p) => wanted.every((w) => p.tags.includes(w)));
     }
   }
-  return products.slice(0, 300);
+  const result = products.slice(0, filterTags && filterTags.length > 0 ? 1000 : 300);
+  if (_productCache.size > 64) _productCache.clear();
+  _productCache.set(cacheKey, result);
+  return result;
 }
 
-router.all('/store/list', (_req, res) => {
+async function getBalanceForRequest(req) {
+  if (getDBStatus().connected) {
+    const resolved = await resolvePlayerByToken(req);
+    if (resolved.player) return currencyService.buildBalanceObject(resolved.player);
+  }
+  return currencyService.buildBalanceObject(null);
+}
+
+router.all('/store/list', async (req, res) => {
   const products = getAllStoreProducts();
-  return res.json({ status: 1, error: null, store: products, products, virtualGoods: products, data: products });
+  const balance = await getBalanceForRequest(req);
+  return res.json({
+    status: 1, error: null, unlockAll: true, price: 0,
+    ...balance,
+    store: products, products, virtualGoods: products, data: products
+  });
 });
 
-router.all('/productlisting/list', (_req, res) => {
+router.all('/productlisting/list', async (req, res) => {
   const products = getAllStoreProducts();
-  return res.json({ status: 1, error: null, products, list: products, virtualGoods: products, data: products });
+  const balance = await getBalanceForRequest(req);
+  return res.json({
+    status: 1, error: null, unlockAll: true, price: 0,
+    ...balance,
+    products, list: products, virtualGoods: products, data: products
+  });
 });
 
-router.all('/store/ghostmarket/list', (_req, res) => {
+router.all('/store/ghostmarket/list', async (req, res) => {
   const products = getAllStoreProducts();
-  return res.json({ status: 1, error: null, store: products, products, items: products, data: products });
+  const balance = await getBalanceForRequest(req);
+  return res.json({
+    status: 1, error: null, unlockAll: true, price: 0,
+    ...balance,
+    store: products, products, items: products, data: products
+  });
 });
 
-// REAL tag filtering! The game sends { tags: ["character", "hunter"] } or { tags: ["effect", "hunter"] }
-router.all('/store/productlisting/list/tag', (req, res) => {
+// REAL tag filtering! The game sends { tags: ["character", "hunter"] }, { tags: ["effect", "hunter"] },
+// or { tags: ["perkhunter"] } — combined role/category tags are supported by inferTagsForItem.
+router.all('/store/productlisting/list/tag', async (req, res) => {
   const tags = (req.body && Array.isArray(req.body.tags)) ? req.body.tags : [];
   const filtered = getAllStoreProducts(tags);
+  const balance = await getBalanceForRequest(req);
   return res.json({
     status: 1,
     error: null,
+    unlockAll: true,
+    price: 0,
+    ...balance,
     tags,
     products: filtered,
     list: filtered,
@@ -605,6 +680,47 @@ router.all('/store/buy', (req, res) => {
     status: 1,
     message: 'Purchased for free.',
     data: { itemId: itemId || productId || 'unknown', pricePaid: 0, unlocked: true }
+  });
+});
+
+// ---------- WIDGET / STORE BANNER / WEB INFLUENCER ----------
+
+router.all('/lootboxgo/api/banner', (req, res) => {
+  const id = (req.query && req.query.id) || 'greedy';
+  const banners = readStaticJson('gacha/banners.json', []);
+  return res.json({
+    status: 1,
+    error: null,
+    id,
+    banners,
+    banner: { id, url: `/static/images/mainmenu_banner.png`, isFree: true },
+    data: banners
+  });
+});
+
+router.all(['/webinflu/user/get', '/webinflu/get', '/webinflu/list'], async (req, res) => {
+  const balance = await getBalanceForRequest(req);
+  return res.json({
+    status: 1,
+    error: null,
+    ...balance,
+    user: { ...balance, unlockAll: true },
+    products: getAllStoreProducts(),
+    data: { ...balance, unlockAll: true }
+  });
+});
+
+router.all(['/store/amulet/list', '/store/amulet/get', '/store/game/get'], async (req, res) => {
+  const products = getAllStoreProducts();
+  const balance = await getBalanceForRequest(req);
+  return res.json({
+    status: 1,
+    error: null,
+    ...balance,
+    store: products,
+    products,
+    virtualGoods: products,
+    data: products
   });
 });
 
@@ -729,11 +845,13 @@ router.all('/player/gameplay/endgameresult', async (req, res, next) => {
         const existingRecord = resolved.player.playerRecord && typeof resolved.player.playerRecord === 'object'
           ? resolved.player.playerRecord
           : {};
+        const extraUpdate = saveDataService.extractSaveUpdate(cleaned, resolved.player);
 
         await Player.findOneAndUpdate(
           { steamId: resolved.player.steamId },
           {
             $set: {
+              ...extraUpdate,
               playerRecord: { ...existingRecord, lastMatch: cleaned, lastMatchAt: new Date() },
               lastOnline: new Date()
             }

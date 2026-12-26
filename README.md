@@ -129,7 +129,34 @@ Endpoints:
 
 > เมื่อได้รายชื่อ ID ตัวละคร / สกิน / perk จาก FModel แล้ว สามารถคัดลอก `data/static/inventory/catalog.example.json` เป็น `data/static/inventory/catalog.json` แล้วใส่ ID จริงได้เลยครับ
 
-## 7. Deploy ขึ้น Render จาก GitHub
+## 7. ระบบที่ใช้กับเกมจริง (`/live` และ `/logapi`)
+
+Launcher จะ rewrite โดเมนของเกมมาที่ API นี้ (`http://localhost:5000`) รายการ endpoint ที่เกมเรียกจริงจาก log:
+
+| Endpoint | รายละเอียด |
+|---|---|
+| `POST /live/player/authen` | Login ด้วย Steam ticket ออก `session_token` / `authToken` / `PlayerSessionID` พร้อม `PlayerBalance` (`Coin`, `Gem`, `Token`) และคลังไอเท็มเริ่มต้น |
+| `POST /live/item/listall` | รายการ `shortCode` ของไอเท็มทั้งหมด (3429 รายการ) |
+| `POST /live/player/inventory/getAll` | คลังไอเท็มแยกหมวด + ยอดเงินทุก alias |
+| `POST /live/productlisting/list`, `/live/store/list`, `/live/store/ghostmarket/list` | รายการสินค้าในร้าน (ฟรีทุกชิ้น) |
+| `POST /live/store/productlisting/list/tag` | กรองตาม tag จริงของเกม เช่น `["character","hunter"]`, `["effect","hunter"]`, `["perkhunter"]` |
+| `POST /live/lootboxgo/api/banner`, `/live/lootboxgo/api/stat` | Banner และสถิติ Lootbox / Greedy Pot |
+| `POST /live/webinflu/user/get`, `/live/store/amulet/list` | ร้าน Amulet / Web Influencer widget |
+| `POST /live/player/characterslot/get`, `/live/player/characterslot/edit` | โหลด/บันทึก slot ตัวละคร (hunter/survivor) ลง MongoDB |
+| `GET/POST /live/player/save`, `/live/player/data/get`, `/live/player/data/save`, `/live/player/gameplay/save` | **Save Data** เต็มรูปแบบ (slot, เงิน, profile, sticker, playerRecord, immortalData, saveData) บันทึกถาวรใน collection `players` |
+| `POST /live/player/playerstat/get`, `/live/player/profile/get|edit`, `/live/player/sticker/get|edit`, `/live/player/curserelic/get` | ข้อมูลผู้เล่น / โปรไฟล์ / สติกเกอร์ / Curse Relic |
+| `POST /live/immortal/player/get`, `/live/immortal/player/getmatch`, `/live/immortal/get` | โหมด Immortal |
+| `POST /live/exprk/api/table`, `/live/treasure/api/progress/get`, `/live/bonus/api/get_bonus_data`, `/live/mailbox/get` | ตาราง EXP/Perk, Treasure, Bonus, กล่องจดหมาย |
+| `POST /live/player/gameplay/checkversion`, `/endgameresult`, `/callback`, `/authenstatus` | เวอร์ชันเซิร์ฟเวอร์ `1.0.6.0` และผลการเล่น |
+| `POST /logapi/v1/add/ingame`, `/matchlog`, `/errorlog` | รับ log จากเกม |
+
+### การแก้ปัญหาหลัก
+- **เงินเป็น 0 (`coin` / `amulet` / `amethyst`)**: `src/services/currencyService.js` จะแปลงค่า `0`, ติดลบ, `null` หรือค่าที่ไม่ใช่ตัวเลขเป็น `5000` ทุก response และซ่อมเอกสารผู้เล่นใน MongoDB อัตโนมัติตอนเปิดเซิร์ฟเวอร์ / ตอน login / ตอน resolve `session_token` พร้อมส่งครบทุก alias (`Coin`, `Gem`, `Token`, `coin`, `gem`, `token`, `amethyst`, `amulet`, `PlayerBalance`, `LootBoxBalance`)
+- **ของ / widget โหลดไม่ครบ**: ใช้ `catalog.json` จริง 3429 รายการ ส่งทั้ง `shortCode` แบบกระชับและหมวดหมู่ทั้งแบบ lowercase และ capitalized (`Backs`, `Characters`, `Skins`, `Perks`, `Items`, ...) ที่ `HSURGameInstance` อ่าน พร้อมรองรับ combined tag (`perkhunter`, `characterhunter`, ...)
+- **Save Data**: ทุกครั้งที่เกมส่ง `characterslot/edit`, `data/save`, `gameplay/save` หรือ `endgameresult` ข้อมูลจะถูกบันทึกลง MongoDB และโหลดกลับทาง `characterslot/get` / `player/save` โดยห้ามบันทึกยอดเงิน `0` ทับของเดิม
+- **Render ไม่หนัก**: ตัด response ที่ซ้ำซ้อนให้เป็น `shortCode` และแคช JSON ของ `/live/item/listall`, รายการสินค้า และ default inventory ไว้ในหน่วยความจำ (ไม่สร้าง array ใหม่ทุก request) และลบไฟล์ขยะ `.vs/` ออกจากโปรเจกต์
+
+## 8. Deploy ขึ้น Render จาก GitHub
 
 1. Push โฟลเดอร์นี้ขึ้น GitHub repository
 2. ใน Render สร้าง **New Web Service** แล้วเชื่อมกับ repo
