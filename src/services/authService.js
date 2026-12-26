@@ -108,6 +108,26 @@ async function loginStarter(payload = {}, headers = {}) {
   const freeAll = isFreeAllEnabled();
   const allItems = getAllItemsGrouped();
 
+  // Build compact category->IDs map for MongoDB so players.inventory is never empty
+  const compactInventoryIds = {};
+  for (const [catKey, arr] of Object.entries(allItems.inventoryByCategory || {})) {
+    compactInventoryIds[catKey] = arr.map((x) => x.itemId);
+  }
+  const defaultImmortalData = [
+    'Belle_Cutter_00007',
+    'Ratri_Bracelet_00004',
+    'Item_Chaplet_Undying',
+    'OnHit_HRK_Bag_00005',
+    'OnKill_HRK_Bag_00005',
+    'HRK_Bag_00005',
+    'Item_Rattan_Amethyst',
+    'Kamiko_Mask_00013',
+    'HolyWater_PaperShoot',
+    'Verona_Rapier_00001',
+    'HolyRice_Komebukuro',
+    'Syringe_00001'
+  ];
+
   // Load current serverInfo from MongoDB (fallback matches Serverinfo.txt)
   let serverInfo = {
     correctversion: true,
@@ -163,7 +183,8 @@ async function loginStarter(payload = {}, headers = {}) {
           sessionExpiresAt,
           username: cleanUsername,
           isOnline: true,
-          lastOnline: now
+          lastOnline: now,
+          ...(freeAll ? { inventory: compactInventoryIds, immortalData: defaultImmortalData } : {})
         },
         $setOnInsert: {
           playerId: cleanSteamId,
@@ -186,8 +207,6 @@ async function loginStarter(payload = {}, headers = {}) {
           },
           playerRecord: { survivor: {}, hunter: {} },
           stickerSlot: { survivor: [], hunter: [] },
-          inventory: {},
-          immortalData: [],
           auth: [{ provider: 'steam', steamId: cleanSteamId, linkedAt: now }]
         }
       },
