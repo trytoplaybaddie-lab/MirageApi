@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const Player = require('../models/Player');
+const ServerInfo = require('../models/ServerInfo');
 const { getDBStatus } = require('../config/db');
 const { isFreeAllEnabled, getAllItemsGrouped } = require('./inventoryService');
 
@@ -107,6 +108,31 @@ async function loginStarter(payload = {}, headers = {}) {
   const freeAll = isFreeAllEnabled();
   const allItems = getAllItemsGrouped();
 
+  // Load current serverInfo from MongoDB (fallback matches Serverinfo.txt)
+  let serverInfo = {
+    correctversion: true,
+    serverVersion: '1.0.6.0',
+    ServerDevVersion: '0.0.0.1',
+    IsOnline: true,
+    IsDevOnline: false
+  };
+  if (getDBStatus().connected) {
+    try {
+      const doc = await ServerInfo.findOne().lean();
+      if (doc) {
+        serverInfo = {
+          correctversion: doc.correctversion ?? true,
+          serverVersion: doc.serverVersion || doc.version || '1.0.6.0',
+          ServerDevVersion: doc.ServerDevVersion || '0.0.0.1',
+          IsOnline: doc.IsOnline ?? true,
+          IsDevOnline: doc.IsDevOnline ?? false
+        };
+      }
+    } catch (err) {
+      console.warn('[Auth] Could not load serverInfo:', err.message);
+    }
+  }
+
   let playerData = {
     playerId: cleanSteamId,
     steamId: cleanSteamId,
@@ -174,10 +200,19 @@ async function loginStarter(payload = {}, headers = {}) {
   return {
     status: 1,
     success: true,
+    error: null,
     message: 'Login successful.',
     session_token: sessionToken,
     expiresAt: sessionExpiresAt.toISOString(),
     steamId: cleanSteamId,
+    IsOnline: serverInfo.IsOnline,
+    isOnline: serverInfo.IsOnline,
+    IsDevOnline: serverInfo.IsDevOnline,
+    correctversion: serverInfo.correctversion,
+    serverVersion: serverInfo.serverVersion,
+    ServerDevVersion: serverInfo.ServerDevVersion,
+    serverInfo,
+    serverinfo: serverInfo,
     user: {
       playerId: playerData.playerId || cleanSteamId,
       steamId: playerData.steamId,
@@ -214,7 +249,14 @@ async function loginStarter(payload = {}, headers = {}) {
       role: playerData.role || 'survivor',
       banStatus: playerData.banStatus || {},
       playerRecord: playerData.playerRecord || {},
-      immortalData: playerData.immortalData || []
+      immortalData: playerData.immortalData || [],
+      serverInfo,
+      serverinfo: serverInfo,
+      IsOnline: serverInfo.IsOnline,
+      correctversion: serverInfo.correctversion,
+      serverVersion: serverInfo.serverVersion,
+      ServerDevVersion: serverInfo.ServerDevVersion,
+      IsDevOnline: serverInfo.IsDevOnline
     }
   };
 }
