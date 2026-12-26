@@ -56,14 +56,22 @@ function buildUnlockedItemsFromCatalog(catalog) {
   const safeQty = Number.isNaN(defaultConsumableQty) || defaultConsumableQty < 1 ? 999 : defaultConsumableQty;
 
   return catalog.map((item) => ({
+    id: item.itemId,
     itemId: item.itemId,
+    shortCode: item.itemId,
     category: item.category,
+    type: item.category,
     name: item.name,
     role: item.role,
     quantity: item.category === 'consumable' || item.category === 'offering' || item.category === 'ritual'
       ? item.defaultQuantity || safeQty
       : 1,
+    amount: item.category === 'consumable' || item.category === 'offering' || item.category === 'ritual'
+      ? item.defaultQuantity || safeQty
+      : 1,
+    owned: true,
     unlocked: true,
+    isFree: true,
     pricePaid: 0
   }));
 }
@@ -113,13 +121,22 @@ function getAllItemsGrouped() {
     inventoryByCategory[pluralKey].push({
       id: item.itemId,
       itemId: item.itemId,
+      shortCode: item.itemId,
       name: item.name,
+      category: item.category,
       quantity: item.quantity,
+      amount: item.quantity,
       owned: true,
       unlocked: true,
       isFree: true
     });
   }
+
+  // Combine active + passive perks under `perks` so Customize -> PERK loads all of them
+  inventoryByCategory.perks = [
+    ...(inventoryByCategory.perkActive || []),
+    ...(inventoryByCategory.perkPassive || [])
+  ];
 
   return {
     unlockAll: isFreeAllEnabled(),

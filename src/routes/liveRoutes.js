@@ -205,36 +205,60 @@ router.all('/player/characterslot/get', async (req, res) => {
   if (getDBStatus().connected) {
     const resolved = await resolvePlayerByToken(req);
     if (resolved.player) {
+      const saved = resolved.player.characterSlot || {};
+      const payload = saved && typeof saved === 'object' ? saved : {};
       return res.status(200).json({
         status: 1,
-        slots: resolved.player.characterSlot || {},
+        error: null,
+        ...payload,
+        slots: payload,
+        characterSlot: payload,
+        role: resolved.player.role || 'survivor',
         data: {
-          characterSlot: resolved.player.characterSlot || {},
+          ...payload,
+          characterSlot: payload,
           role: resolved.player.role || 'survivor'
         }
       });
     }
   }
-  return res.status(200).json({ status: 1, slots: {}, data: { characterSlot: {} } });
+  return res.status(200).json({ status: 1, error: null, slots: {}, characterSlot: {}, data: { characterSlot: {} } });
 });
 
 // POST|PUT /live/player/characterslot/edit
 router.all('/player/characterslot/edit', async (req, res, next) => {
   try {
-    console.log('[CharacterSlot] keys:', Object.keys(req.body || {}).join(', '));
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const bodyKeys = Object.keys(body);
+    console.log('[CharacterSlot EDIT] keys:', bodyKeys.join(', '));
     const player = await getPlayerFromRequest(req, res);
     if (!player) return;
 
-    const { characterSlot, slots, role } = req.body || {};
-    const update = { lastOnline: new Date() };
-    if (characterSlot !== undefined || slots !== undefined) {
-      update.characterSlot = characterSlot !== undefined ? characterSlot : slots;
-    } else if (req.body && Object.keys(req.body).length > 0) {
-      // Save raw slot payload when game sends flat character slot fields
-      update.characterSlot = req.body;
+    // Strip auth fields before persisting the exact slot data sent by the game
+    const cleaned = { ...body };
+    delete cleaned.session_token;
+    delete cleaned.sessionToken;
+    delete cleaned.token;
+
+    const existing = player.characterSlot && typeof player.characterSlot === 'object' && !Array.isArray(player.characterSlot)
+      ? player.characterSlot
+      : {};
+
+    let nextSlot;
+    if (cleaned.characterSlot !== undefined) {
+      nextSlot = cleaned.characterSlot;
+    } else if (cleaned.slots !== undefined) {
+      nextSlot = cleaned.slots;
+    } else {
+      nextSlot = { ...existing, ...cleaned };
     }
-    if (role === 'survivor' || role === 'hunter') {
-      update.role = role;
+
+    const update = {
+      characterSlot: nextSlot,
+      lastOnline: new Date()
+    };
+    if (cleaned.role === 'survivor' || cleaned.role === 'hunter') {
+      update.role = cleaned.role;
     }
 
     const updated = await Player.findOneAndUpdate(
@@ -243,11 +267,17 @@ router.all('/player/characterslot/edit', async (req, res, next) => {
       { new: true }
     ).lean();
 
+    const saved = updated.characterSlot || {};
     return res.status(200).json({
       status: 1,
+      error: null,
       message: 'slot updated',
+      ...(saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {}),
+      characterSlot: saved,
+      role: updated.role,
       data: {
-        characterSlot: updated.characterSlot,
+        ...(saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {}),
+        characterSlot: saved,
         role: updated.role
       }
     });
@@ -281,13 +311,20 @@ router.all('/player/profile/get', async (req, res) => {
 // POST|PUT /live/player/profile/edit
 router.all('/player/profile/edit', async (req, res, next) => {
   try {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    console.log('[Profile EDIT] keys:', Object.keys(body).join(', '));
     const player = await getPlayerFromRequest(req, res);
     if (!player) return;
 
-    const { profile, displayName, name } = req.body || {};
+    const cleaned = { ...body };
+    delete cleaned.session_token;
+    delete cleaned.sessionToken;
+    delete cleaned.token;
+
+    const { profile, displayName, name } = cleaned;
     const update = { lastOnline: new Date() };
     if (profile !== undefined) update.profile = profile;
-    else if (req.body && Object.keys(req.body).length > 0) update.profile = { ...(player.profile || {}), ...req.body };
+    else if (Object.keys(cleaned).length > 0) update.profile = { ...(player.profile || {}), ...cleaned };
     if (displayName !== undefined || name !== undefined) {
       update.displayName = String(displayName || name).trim();
     }
@@ -300,7 +337,10 @@ router.all('/player/profile/edit', async (req, res, next) => {
 
     return res.status(200).json({
       status: 1,
+      error: null,
       message: 'profile updated',
+      profile: updated.profile,
+      displayName: updated.displayName,
       data: {
         profile: updated.profile,
         displayName: updated.displayName
@@ -390,14 +430,38 @@ router.all('/player/gethan', async (req, res) => {
 
 // ---------- STORE & PRODUCT LISTING (FREE) ----------
 
-router.all('/store/list', (_req, res) => {
+router.all('/store/list', (req, res) => {
+  console.log('[Store List] keys:', Object.keys(req.body || {}).join(', '));
   const items = readStaticJson('store/store.json', []);
-  return res.json({ status: 1, store: items, products: items, data: items });
+  return res.json({
+    status: 1,
+    error: null,
+    store: items,
+    products: items,
+    list: items,
+    data: {
+      store: items,
+      products: items,
+      list: items,
+      items
+    }
+  });
 });
 
-router.all('/productlisting/list', (_req, res) => {
+router.all('/productlisting/list', (req, res) => {
+  console.log('[ProductListing] keys:', Object.keys(req.body || {}).join(', '));
   const items = readStaticJson('store/store.json', []);
-  return res.json({ status: 1, products: items, list: items, data: items });
+  return res.json({
+    status: 1,
+    error: null,
+    products: items,
+    list: items,
+    data: {
+      products: items,
+      list: items,
+      items
+    }
+  });
 });
 
 router.all('/store/productlisting/list/tag', (_req, res) => {
@@ -505,7 +569,41 @@ router.all('/matchmaking/regions', (_req, res) => {
 
 // ---------- GAMEPLAY, IMMORTAL, BONUS, MAILBOX, TREASURE ----------
 
-router.all('/player/gameplay/endgameresult', (_req, res) => res.json({ status: 1, message: 'result saved' }));
+router.all('/player/gameplay/endgameresult', async (req, res, next) => {
+  try {
+    if (getDBStatus().connected) {
+      const resolved = await resolvePlayerByToken(req);
+      if (resolved.player) {
+        const body = req.body && typeof req.body === 'object' ? req.body : {};
+        const cleaned = { ...body };
+        delete cleaned.session_token;
+        delete cleaned.sessionToken;
+        delete cleaned.token;
+
+        const existingRecord = resolved.player.playerRecord && typeof resolved.player.playerRecord === 'object'
+          ? resolved.player.playerRecord
+          : {};
+
+        await Player.findOneAndUpdate(
+          { steamId: resolved.player.steamId },
+          {
+            $set: {
+              playerRecord: {
+                ...existingRecord,
+                lastMatch: cleaned,
+                lastMatchAt: new Date()
+              },
+              lastOnline: new Date()
+            }
+          }
+        );
+      }
+    }
+    return res.json({ status: 1, error: null, message: 'result saved' });
+  } catch (err) {
+    next(err);
+  }
+});
 router.all('/player/gameplay/callback', (_req, res) => res.json({ status: 1 }));
 router.all('/player/gameplay/endgamestatus', (_req, res) => res.json({ status: 1, ended: true }));
 router.all('/immortal/player/get', async (req, res) => {
