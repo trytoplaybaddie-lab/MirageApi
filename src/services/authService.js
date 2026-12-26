@@ -85,50 +85,105 @@ function buildInventoryArraysFromCatalog() {
   return inventoryAll.getInventoryAll();
 }
 
+function buildHunterSlotEntry(character, defaultSkins) {
+  return {
+    level_data: { level: 0, currenctExp: 0, totalExp: 0, nextLevelExp: 300 },
+    character,
+    perkPassive: ['None', 'None', 'None'],
+    cosmetic_hat: 'None',
+    cosmetic_cloth: defaultSkins[character] || 'None',
+    cosmetic_back: 'None',
+    cosmetic_acc1: 'None',
+    cosmetic_acc2: 'None',
+    cosmetic_acc3: 'None',
+    ritual_stand: 'None',
+    ritual_ghost: 'None',
+    cosmetic_pose: {
+      cosmetic_pose_victory: 'None',
+      cosmetic_pose_dead: 'None'
+    },
+    cosmetic_emote: {
+      cosmetic_emote_00: 'None',
+      cosmetic_emote_01: 'None',
+      cosmetic_emote_02: 'None',
+      cosmetic_emote_03: 'None',
+      cosmetic_emote_04: 'None',
+      cosmetic_emote_05: 'None',
+      cosmetic_emote_06: 'None',
+      cosmetic_emote_07: 'None'
+    },
+    cosmetic_effect: {
+      cosmetic_effect_transform: 'None',
+      cosmetic_effect_dead: 'None',
+      cosmetic_effect_kill: 'None'
+    },
+    item: {
+      item_offering: 'None',
+      item_talisman: 'None'
+    },
+    skill: {
+      skill_curse: 'None'
+    }
+  };
+}
+
+function buildSurvivorSlotEntry(character, defaultSkins) {
+  return {
+    level_data: { level: 0, currenctExp: 0, totalExp: 0, nextLevelExp: 300 },
+    character,
+    perkPassive: ['None', 'None', 'None'],
+    cosmetic_hat: 'None',
+    cosmetic_cloth: defaultSkins[character] || 'None',
+    cosmetic_back: 'None',
+    cosmetic_item: {
+      cosmetic_Item_rattan: 'None',
+      cosmetic_Item_chaplet: 'None',
+      cosmetic_Item_energywater: 'None',
+      cosmetic_Item_syringe: 'None',
+      cosmetic_Item_holywater: 'None',
+      cosmetic_Item_holyrice: 'None',
+      cosmetic_Item_sigilscroll: 'None',
+      cosmetic_Item_sacredthread: 'None'
+    },
+    cosmetic_pose: {
+      cosmetic_pose_victory: 'None',
+      cosmetic_pose_dead: 'None'
+    },
+    cosmetic_emote: {
+      cosmetic_emote_00: 'None',
+      cosmetic_emote_01: 'None',
+      cosmetic_emote_02: 'None',
+      cosmetic_emote_03: 'None',
+      cosmetic_emote_04: 'None',
+      cosmetic_emote_05: 'None',
+      cosmetic_emote_06: 'None',
+      cosmetic_emote_07: 'None'
+    },
+    cosmetic_effect: {
+      cosmetic_effect_dead: 'None'
+    },
+    item: {
+      item_offering: 'None',
+      item_talisman: 'None'
+    },
+    skill: {
+      skill_relic: 'None'
+    }
+  };
+}
+
 function buildDefaultCharacterSlot() {
   const defaultSkins = loadDefaultSkins();
-  const hunterChar = 'Hunter_Belle';
-  const survivorChar = 'Survivor_Tim';
+  const inv = buildInventoryArraysFromCatalog();
+  const characters = Array.isArray(inv.characters) ? inv.characters : [];
+  const hunters = characters.filter((id) => id.startsWith('Hunter_'));
+  const survivors = characters.filter((id) => id.startsWith('Survivor_'));
 
   return {
-    hunterSlot: [
-      {
-        level_data: { level: 0, currenctExp: 0, totalExp: 0, nextLevelExp: 0 },
-        character: hunterChar,
-        perkPassive: ['None', 'None', 'None'],
-        cosmetic_hat: 'None',
-        cosmetic_cloth: defaultSkins[hunterChar] || 'Skin_Belle_D_Default',
-        cosmetic_back: 'None',
-        cosmetic_acc1: 'None',
-        cosmetic_acc2: 'None',
-        cosmetic_acc3: 'None',
-        ritual_stand: 'None',
-        ritual_ghost: 'None',
-        cosmetic_pose: { victory: 'None', defeat: 'None' },
-        cosmetic_effect: { spawn: 'None', kill: 'None' },
-        emote: ['None', 'None', 'None', 'None']
-      }
-    ],
-    survivorSlot: [
-      {
-        level_data: { level: 0, currenctExp: 0, totalExp: 0, nextLevelExp: 0 },
-        character: survivorChar,
-        perkPassive: ['None', 'None', 'None'],
-        cosmetic_hat: 'None',
-        cosmetic_cloth: defaultSkins[survivorChar] || 'Skin_Tim_D_Default',
-        cosmetic_back: 'None',
-        cosmetic_acc1: 'None',
-        cosmetic_acc2: 'None',
-        cosmetic_acc3: 'None',
-        ritual_stand: 'None',
-        ritual_ghost: 'None',
-        cosmetic_pose: { victory: 'None', defeat: 'None' },
-        cosmetic_effect: { spawn: 'None', kill: 'None' },
-        emote: ['None', 'None', 'None', 'None']
-      }
-    ],
-    characterhunteritem: hunterChar,
-    characteritem: survivorChar
+    hunterSlot: hunters.map((id) => buildHunterSlotEntry(id, defaultSkins)),
+    survivorSlot: survivors.map((id) => buildSurvivorSlotEntry(id, defaultSkins)),
+    characterhunteritem: hunters.includes('Hunter_Belle') ? 'Hunter_Belle' : (hunters[0] || 'Hunter_Belle'),
+    characteritem: survivors.includes('Survivor_Tim') ? 'Survivor_Tim' : (survivors[0] || 'Survivor_Tim')
   };
 }
 
@@ -137,17 +192,83 @@ function ensureDefaultSkinsOnSlots(slots = {}) {
   const normalized = { ...slots };
   for (const key of ['hunterSlot', 'survivorSlot']) {
     if (!Array.isArray(normalized[key])) continue;
+    const isHunter = key === 'hunterSlot';
     normalized[key] = normalized[key].map((slot) => {
-      if (!slot || typeof slot !== 'object') return slot;
+      if (!slot || typeof slot !== 'object' || !slot.character) return slot;
+      const template = isHunter
+        ? buildHunterSlotEntry(slot.character, defaultSkins)
+        : buildSurvivorSlotEntry(slot.character, defaultSkins);
       const defaultSkin = defaultSkins[slot.character];
-      if (defaultSkin && (!slot.cosmetic_cloth || slot.cosmetic_cloth === 'None')) {
-        return { ...slot, cosmetic_cloth: defaultSkin };
+      const merged = { ...template, ...slot };
+      if (defaultSkin && (!merged.cosmetic_cloth || merged.cosmetic_cloth === 'None')) {
+        merged.cosmetic_cloth = defaultSkin;
       }
-      return slot;
+      if (!merged.cosmetic_pose || typeof merged.cosmetic_pose !== 'object' || !('cosmetic_pose_victory' in merged.cosmetic_pose)) {
+        merged.cosmetic_pose = template.cosmetic_pose;
+      }
+      if (!merged.cosmetic_emote || typeof merged.cosmetic_emote !== 'object') {
+        merged.cosmetic_emote = template.cosmetic_emote;
+      }
+      if (!merged.cosmetic_effect || typeof merged.cosmetic_effect !== 'object' || !('cosmetic_effect_dead' in merged.cosmetic_effect)) {
+        merged.cosmetic_effect = template.cosmetic_effect;
+      }
+      if (!merged.item || typeof merged.item !== 'object') {
+        merged.item = template.item;
+      }
+      if (!merged.skill || typeof merged.skill !== 'object') {
+        merged.skill = template.skill;
+      }
+      return merged;
     });
   }
   return normalized;
 }
+
+function buildRelicAndCurseList(inventoryState) {
+  const items = Array.isArray(inventoryState && inventoryState.items) ? inventoryState.items : [];
+  return items
+    .filter((id) => id.startsWith('Relic_') || id.startsWith('Curse_'))
+    .map((id) => ({
+      ShortCode: id,
+      Level: 4,
+      MaxDurability: 20,
+      CurrentDurability: 20
+    }));
+}
+
+const DEFAULT_HUNTER_RECORD = {
+  eliminate: 0,
+  matchplayed: 0,
+  score: 0,
+  souls: 0,
+  leave: 0,
+  eliminateOBT2: 0,
+  matchplayedOBT2: 0,
+  scoreOBT2: 0,
+  soulsOBT2: 0,
+  leaveOBT2: 0,
+  scoreWardenPunishment: 0,
+  scoreWardenChase: 0,
+  scoreWardenCompleteObjective: 0,
+  scoreWardenRampage: 0
+};
+
+const DEFAULT_SURVIVOR_RECORD = {
+  eliminate: 0,
+  escape: 0,
+  matchplayed: 0,
+  score: 0,
+  leave: 0,
+  eliminateOBT2: 0,
+  escapeOBT2: 0,
+  matchplayedOBT2: 0,
+  scoreOBT2: 0,
+  leaveOBT2: 0,
+  scoreVisitorCompleteObjective: 0,
+  scoreVisitorDecoy: 0,
+  scoreVisitorUseItem: 0,
+  scoreVisitorAssist: 0
+};
 
 const DEFAULT_IMMORTAL_DATA = [
   'Belle_Cutter_00007',
@@ -297,8 +418,28 @@ async function loginStarter(payload = {}, headers = {}) {
       : defaultSlots;
   const savedSlots = ensureDefaultSkinsOnSlots(baseSlots);
 
+  const inventoryWithAmounts = {
+    ...inventoryState,
+    lootBoxAmount: 50,
+    bulletAmount: 50
+  };
+  const relicAndCurse = buildRelicAndCurseList(inventoryState);
+
   const responsePlayer = {
-    auth: [{ authType: 'STEAM', extId: cleanSteamId, authAt: now.toISOString() }],
+    _id: cleanSteamId,
+    auth: [{
+      authType: 'STEAM',
+      extId: cleanSteamId,
+      extraInfo: {
+        microTxn: {
+          state: '',
+          country: '',
+          currency: '',
+          status: 'Active'
+        }
+      },
+      authAt: now.toISOString()
+    }],
     steamId: cleanSteamId,
     playerId: playerData.playerId || cleanSteamId,
     session_token: sessionToken,
@@ -310,9 +451,18 @@ async function loginStarter(payload = {}, headers = {}) {
     role: playerData.role || 'hunter',
     banStatus: playerData.banStatus || { isBanned: false, reason: '', until: null, penaltyLevel: 0 },
     playerRecord: playerData.playerRecord || { survivor: {}, hunter: {} },
+    playerRecordHunter: (playerData.playerRecord && playerData.playerRecord.hunter && Object.keys(playerData.playerRecord.hunter).length > 0)
+      ? { ...DEFAULT_HUNTER_RECORD, ...playerData.playerRecord.hunter }
+      : DEFAULT_HUNTER_RECORD,
+    playerRecordSurvivor: (playerData.playerRecord && playerData.playerRecord.survivor && Object.keys(playerData.playerRecord.survivor).length > 0)
+      ? { ...DEFAULT_SURVIVOR_RECORD, ...playerData.playerRecord.survivor }
+      : DEFAULT_SURVIVOR_RECORD,
     stickerSlot: playerData.stickerSlot || { survivor: [], hunter: [] },
-    inventory: freeAll ? inventoryState : (playerData.inventory || inventoryState),
+    inventory: freeAll ? inventoryWithAmounts : { ...(playerData.inventory || inventoryState), lootBoxAmount: 50, bulletAmount: 50 },
     immortalData: playerData.immortalData || DEFAULT_IMMORTAL_DATA,
+    relicAndCurse,
+    firstPayReward: true,
+    isNewPlayer: false,
     isOnline: true,
     lastOnline: now.toISOString()
   };
@@ -329,6 +479,7 @@ async function loginStarter(payload = {}, headers = {}) {
     serverinfo: serverInfo,
     data: {
       player: responsePlayer,
+      session_token: sessionToken,
       serverInfo,
       serverinfo: serverInfo,
       IsOnline: serverInfo.IsOnline,

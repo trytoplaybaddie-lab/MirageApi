@@ -153,6 +153,8 @@ router.all('/player/inventory/getAll', async (req, res) => {
     status: 1,
     data: {
       ...state,
+      lootBoxAmount: 50,
+      bulletAmount: 50,
       coin,
       amethyst,
       amulet
@@ -528,8 +530,25 @@ function getAllStoreProducts(filterTags = null) {
     if (wanted.length > 0) {
       products = products.filter((p) => wanted.every((w) => p.tags.includes(w)));
     }
+    const result = products.slice(0, 1000);
+    if (_productCache.size > 64) _productCache.clear();
+    _productCache.set(cacheKey, result);
+    return result;
   }
-  const result = products.slice(0, filterTags && filterTags.length > 0 ? 1000 : 300);
+  // When no tag filter is given, return representative items across every category
+  // (instead of truncating alphabetically to only Back_* and Bundle_*).
+  const byCat = new Map();
+  for (const p of products) {
+    if (!byCat.has(p.category)) byCat.set(p.category, []);
+    const arr = byCat.get(p.category);
+    if (p.category === 'character' || p.category === 'effect' || p.category === 'bundle' || arr.length < 40) {
+      arr.push(p);
+    }
+  }
+  const result = [];
+  for (const arr of byCat.values()) {
+    result.push(...arr);
+  }
   if (_productCache.size > 64) _productCache.clear();
   _productCache.set(cacheKey, result);
   return result;
