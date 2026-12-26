@@ -47,7 +47,7 @@ router.all(['/pot/list', '/pot/get', '/greedypot/get', '/greedypot/list'], (_req
   const pots = readStaticJson('pots/pots.json', []);
   return res.json({ status: 1, pots, data: pots });
 });
-router.all(['/pot/open', '/greedypot/open', '/treasure/api/progress/claim', '/treasure/api/claim'], (_req, res) => {
+router.all(['/pot/open', '/greedypot/open'], (_req, res) => {
   const pool = inventoryService.getAllItemsGrouped().items;
   const reward = pool.length > 0 ? pool[Math.floor(Math.random() * pool.length)] : null;
   return res.json({ status: 1, cost: 0, rewards: reward ? [reward] : [], data: reward ? [reward] : [] });

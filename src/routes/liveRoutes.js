@@ -778,12 +778,17 @@ router.all('/productlisting/list', async (_req, res) => {
 
 router.all('/store/ghostmarket/list', async (_req, res) => {
   const store = buildStoreShelves();
+  const products = getAllStoreProducts(['skin']).slice(0, 12);
   return res.json({
-    status: true,
+    status: 1,
+    error: null,
+    expireAt: '2030-01-01T00:00:00.000Z',
     data: {
+      expireAt: '2030-01-01T00:00:00.000Z',
       next: {},
       previous: {},
-      store
+      store,
+      products
     }
   });
 });
@@ -1275,18 +1280,94 @@ router.all('/gacha/roll', (req, res) => {
   return res.json({ status: 1, cost: 0, data: rewards });
 });
 
+// ---------- MOON RITUAL / TREASURE EVENT (MATCHES Widget_TreasureEventPanel.uexp) ----------
+const TREASURE_EVENT_END_AT = '2030-01-01T00:00:00.000Z';
+const TREASURE_QUESTS = [
+  {
+    quest_id: 'moon_ritual_q1',
+    name: 'Lost Soul Ritual I',
+    target: 1,
+    rewards: [{ short_code: 'coin', amount: 500 }]
+  },
+  {
+    quest_id: 'moon_ritual_q2',
+    name: 'Lost Soul Ritual II',
+    target: 5,
+    rewards: [{ short_code: 'amethyst', amount: 500 }]
+  }
+];
+
+function buildTreasureQuests(player) {
+  const claimedSet = new Set(Array.isArray(player?.claimedTreasureQuestIds) ? player.claimedTreasureQuestIds : []);
+  const gs = player && player.gachaState && typeof player.gachaState === 'object' ? player.gachaState : {};
+  const totalOpens = Number((gs.Default_Gacha && gs.Default_Gacha.totalOpens) || 0) +
+    Number((gs.Bullet_Gacha && gs.Bullet_Gacha.totalOpens) || 0);
+  return TREASURE_QUESTS.map((q) => {
+    const isClaimed = claimedSet.has(q.quest_id);
+    const current_progress = Math.min(q.target, Math.max(q.target, totalOpens));
+    return {
+      quest_id: q.quest_id,
+      name: q.name,
+      current_progress,
+      target: q.target,
+      claim_status: isClaimed ? 'claimed' : 'unclaimed',
+      rewards: q.rewards
+    };
+  });
+}
+
 router.all('/treasure/api/progress/get', async (req, res) => {
-  const pots = readStaticJson('pots/pots.json', []);
-  let progress = 0;
+  let player = null;
   if (getDBStatus().connected) {
     const resolved = await resolvePlayerByToken(req);
-    const gs = resolved.player && resolved.player.gachaState;
-    if (gs && typeof gs === 'object') {
-      progress = Number((gs.Default_Gacha && gs.Default_Gacha.points) || 0) +
-        Number((gs.Bullet_Gacha && gs.Bullet_Gacha.points) || 0);
-    }
+    player = resolved.player || null;
   }
-  return res.json({ status: 1, data: { progress, maxProgress: POT_MAX_POINTS, pots } });
+  const quests = buildTreasureQuests(player);
+  return res.json({
+    status: 'success',
+    data: {
+      end_at: TREASURE_EVENT_END_AT,
+      quests
+    }
+  });
+});
+
+router.all(['/treasure/api/progress/claim', '/treasure/api/claim'], async (req, res) => {
+  const player = await getPlayerFromRequest(req, res);
+  if (!player) return;
+
+  const body = req.body || {};
+  const questId = String(body.quest_id || body.questId || req.query?.quest_id || '').trim();
+  const quest = TREASURE_QUESTS.find((q) => q.quest_id === questId) || TREASURE_QUESTS[0];
+  const claimedSet = new Set(Array.isArray(player.claimedTreasureQuestIds) ? player.claimedTreasureQuestIds : []);
+
+  let finalPlayer = player;
+  if (!claimedSet.has(quest.quest_id)) {
+    const inc = {};
+    for (const r of quest.rewards) {
+      const code = String(r.short_code || '').toLowerCase();
+      if (code === 'coin') inc.coin = (inc.coin || 0) + r.amount;
+      else if (code === 'amulet' || code === 'token') inc.amulet = (inc.amulet || 0) + r.amount;
+      else if (code === 'amethyst' || code === 'gem') inc.amethyst = (inc.amethyst || 0) + r.amount;
+    }
+    const update = {
+      $addToSet: { claimedTreasureQuestIds: quest.quest_id },
+      $set: { lastOnline: new Date() }
+    };
+    if (Object.keys(inc).length > 0) update.$inc = inc;
+    finalPlayer = (await Player.findOneAndUpdate({ steamId: player.steamId }, update, { new: true }).lean()) || player;
+  }
+
+  return res.json({
+    status: 'success',
+    data: {
+      end_at: TREASURE_EVENT_END_AT,
+      quest_id: quest.quest_id,
+      rewards: quest.rewards,
+      quests: buildTreasureQuests(finalPlayer),
+      ...currencyService.buildBalanceObject(finalPlayer)
+    }
+  });
 });
 
 // ---------- MATCHMAKING (4v1 & 4v4) ----------
