@@ -129,13 +129,27 @@ function buildCompactInventoryByCategory() {
   };
 }
 
-// Fast (~170 KB instead of 5,061 KB!)
+// Fast, complete, non-duplicated inventory response (~350 KB instead of 5,061 KB)
+// Restores all currency aliases (coin/gem/token/amethyst/amulet/Coin/Gem/Token) that the game lobby parses!
 router.all('/player/inventory/getAll', async (req, res) => {
-  const inv = buildCompactInventoryByCategory();
+  const catalog = inventoryService.loadCatalog();
+  const defaultQty = Number.parseInt(process.env.FREE_CONSUMABLE_QUANTITY || '999', 10) || 999;
+  const compactItems = catalog.map((i) => ({
+    id: i.itemId,
+    itemId: i.itemId,
+    category: i.category,
+    quantity: i.category === 'consumable' || i.category === 'offering' || i.category === 'ritual' ? defaultQty : 1,
+    owned: true,
+    unlocked: true
+  }));
+  const characterIds = catalog.filter((i) => i.category === 'character').map((i) => i.itemId);
+  const perks = catalog
+    .filter((i) => i.category === 'perk_active' || i.category === 'perk_passive')
+    .map((i) => i.itemId);
+
   let coinVal = 5000;
   let gemVal = 5000;
   let tokenVal = 5000;
-
   if (getDBStatus().connected) {
     const resolved = await resolvePlayerByToken(req);
     if (resolved.player) {
@@ -149,19 +163,40 @@ router.all('/player/inventory/getAll', async (req, res) => {
     status: 1,
     unlockAll: true,
     price: 0,
+    totalCount: compactItems.length,
+    coin: coinVal,
+    gem: gemVal,
+    token: tokenVal,
+    amethyst: gemVal,
+    amulet: tokenVal,
     Coin: coinVal,
     Gem: gemVal,
     Token: tokenVal,
-    CharacterList: inv.characters,
-    data: inv
+    CharacterList: characterIds,
+    perks,
+    items: compactItems,
+    data: {
+      coin: coinVal,
+      gem: gemVal,
+      token: tokenVal,
+      amethyst: gemVal,
+      amulet: tokenVal,
+      Coin: coinVal,
+      Gem: gemVal,
+      Token: tokenVal,
+      CharacterList: characterIds,
+      perks,
+      items: compactItems
+    }
   });
 });
 
-// Fast (~240 KB instead of 4,182 KB!)
+// Fast, complete item list (~280 KB instead of 4,182 KB)
 function handleListAllItems(_req, res) {
   const catalog = inventoryService.loadCatalog();
   const compactList = catalog.map((i) => ({
     id: i.itemId,
+    itemId: i.itemId,
     category: i.category,
     price: 0,
     unlocked: true
@@ -170,6 +205,7 @@ function handleListAllItems(_req, res) {
     status: 1,
     unlockAll: true,
     totalCount: compactList.length,
+    items: compactList,
     data: compactList
   });
 }
@@ -338,55 +374,93 @@ router.all('/player/sticker/edit', async (req, res, next) => {
 });
 
 router.all('/player/playerstat/get', async (req, res) => {
+  let coinVal = 5000;
+  let gemVal = 5000;
+  let tokenVal = 5000;
+  let playerRecord = {};
   if (getDBStatus().connected) {
     const resolved = await resolvePlayerByToken(req);
     if (resolved.player) {
-      return res.status(200).json({
-        status: 1,
-        data: {
-          playerRecord: resolved.player.playerRecord || {},
-          Coin: resolved.player.coin ?? 5000,
-          Gem: resolved.player.amethyst ?? 5000,
-          Token: resolved.player.amulet ?? 5000
-        }
-      });
+      coinVal = resolved.player.coin ?? 5000;
+      gemVal = resolved.player.amethyst ?? 5000;
+      tokenVal = resolved.player.amulet ?? 5000;
+      playerRecord = resolved.player.playerRecord || {};
     }
   }
-  return res.status(200).json({ status: 1, data: { Coin: 5000, Gem: 5000, Token: 5000 } });
+  return res.status(200).json({
+    status: 1,
+    coin: coinVal,
+    gem: gemVal,
+    token: tokenVal,
+    amethyst: gemVal,
+    amulet: tokenVal,
+    Coin: coinVal,
+    Gem: gemVal,
+    Token: tokenVal,
+    data: {
+      playerRecord,
+      coin: coinVal,
+      gem: gemVal,
+      token: tokenVal,
+      amethyst: gemVal,
+      amulet: tokenVal,
+      Coin: coinVal,
+      Gem: gemVal,
+      Token: tokenVal
+    }
+  });
 });
 
 router.all('/player/gethan', async (req, res) => {
+  let coinVal = 5000;
+  let gemVal = 5000;
+  let tokenVal = 5000;
   if (getDBStatus().connected) {
     const resolved = await resolvePlayerByToken(req);
     if (resolved.player) {
-      return res.status(200).json({
-        status: 1,
-        data: {
-          Coin: resolved.player.coin ?? 5000,
-          Gem: resolved.player.amethyst ?? 5000,
-          Token: resolved.player.amulet ?? 5000
-        }
-      });
+      coinVal = resolved.player.coin ?? 5000;
+      gemVal = resolved.player.amethyst ?? 5000;
+      tokenVal = resolved.player.amulet ?? 5000;
     }
   }
-  return res.status(200).json({ status: 1, data: { Coin: 5000, Gem: 5000, Token: 5000 } });
+  return res.status(200).json({
+    status: 1,
+    coin: coinVal,
+    gem: gemVal,
+    token: tokenVal,
+    amethyst: gemVal,
+    amulet: tokenVal,
+    Coin: coinVal,
+    Gem: gemVal,
+    Token: tokenVal,
+    data: {
+      coin: coinVal,
+      gem: gemVal,
+      token: tokenVal,
+      amethyst: gemVal,
+      amulet: tokenVal,
+      Coin: coinVal,
+      Gem: gemVal,
+      Token: tokenVal
+    }
+  });
 });
 
 // ---------- STORE, GHOSTMARKET & PRODUCT LISTING (FAST, FREE) ----------
 
 router.all('/store/list', (_req, res) => {
   const items = readStaticJson('store/store.json', []);
-  return res.json({ status: 1, error: null, data: items });
+  return res.json({ status: 1, error: null, store: items, products: items, data: items });
 });
 
 router.all('/productlisting/list', (_req, res) => {
   const items = readStaticJson('store/store.json', []);
-  return res.json({ status: 1, error: null, data: items });
+  return res.json({ status: 1, error: null, products: items, list: items, data: items });
 });
 
 router.all('/store/ghostmarket/list', (_req, res) => {
   const items = readStaticJson('store/store.json', []);
-  return res.json({ status: 1, error: null, data: items });
+  return res.json({ status: 1, error: null, store: items, items, data: items });
 });
 
 router.all('/store/productlisting/list/tag', (_req, res) => {
