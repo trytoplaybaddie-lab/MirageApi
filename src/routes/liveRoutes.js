@@ -530,6 +530,22 @@ router.all('/player/perks/get', (_req, res) => {
   return res.json({ status: 1, count: perks.length, perks, data: perks });
 });
 
+// EXP / Rank table called by game client (caught 404 in launcher-net.log)
+router.all(['/exprk/api/table', '/exprk/api/get', '/exprk/table'], (_req, res) => {
+  const perks = readStaticJson('exprk/perks.json', []);
+  const table = Array.from({ length: 100 }, (_, i) => ({
+    level: i + 1,
+    exp: (i + 1) * 1000,
+    totalExp: ((i + 1) * (i + 2) * 500)
+  }));
+  return res.json({
+    status: 1,
+    table,
+    perks,
+    data: { table, perks }
+  });
+});
+
 // Extended HSHO subsystem routes (events, quests, battlepass, greedy pot, party, lobby, 4v4, ranked, friends, config, etc.)
 router.use(liveExtendedRoutes);
 
