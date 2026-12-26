@@ -20,17 +20,17 @@ const matchTicketSchema = new mongoose.Schema(
     },
     role: {
       type: String,
-      enum: ['survivor', 'hunter'],
+      enum: ['survivor', 'hunter', 'team_a', 'team_b'],
       required: true
     },
     mode: {
       type: String,
-      enum: ['quickplay', 'ranked', 'custom'],
+      enum: ['quickplay', 'ranked', '4v4', 'custom'],
       default: 'quickplay'
     },
     region: {
       type: String,
-      default: 'SEA',
+      default: 'Asia',
       trim: true
     },
     status: {

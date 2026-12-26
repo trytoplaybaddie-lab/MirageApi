@@ -4,12 +4,13 @@ const ServerInfo = require('../models/ServerInfo');
 const { getDBStatus } = require('../config/db');
 const authService = require('../services/authService');
 const inventoryService = require('../services/inventoryService');
+const matchmakingService = require('../services/matchmakingService');
 const { resolvePlayerByToken } = require('../middleware/authMiddleware');
 
 const router = express.Router();
 
 /**
- * Helper to look up player by session_token (per HSHO CON.txt).
+ * Helper to look up player by session_token (or x-steam-id header fallback).
  */
 async function getPlayerFromRequest(req, res) {
   if (!getDBStatus().connected) {
@@ -30,6 +31,27 @@ async function getPlayerFromRequest(req, res) {
   return resolved.player;
 }
 
+function buildServerInfoDoc(doc) {
+  if (!doc) {
+    return {
+      correctversion: true,
+      serverVersion: '1.0.6.0',
+      ServerDevVersion: '0.0.0.1',
+      IsOnline: true,
+      IsDevOnline: false
+    };
+  }
+  return {
+    correctversion: doc.correctversion ?? true,
+    serverVersion: doc.serverVersion || doc.version || '1.0.6.0',
+    ServerDevVersion: doc.ServerDevVersion || '0.0.0.1',
+    IsOnline: doc.IsOnline ?? true,
+    IsDevOnline: doc.IsDevOnline ?? false
+  };
+}
+
+// ---------- AUTH & VERSION ----------
+
 // POST /live/player/authen
 router.post('/player/authen', async (req, res, next) => {
   try {
@@ -43,27 +65,8 @@ router.post('/player/authen', async (req, res, next) => {
 // GET|POST /live/player/gameplay/checkversion
 router.all('/player/gameplay/checkversion', async (_req, res, next) => {
   try {
-    let doc = null;
-    if (getDBStatus().connected) {
-      doc = await ServerInfo.findOne().lean();
-    }
-
-    const serverInfo = doc
-      ? {
-          correctversion: doc.correctversion ?? true,
-          serverVersion: doc.serverVersion || doc.version || '1.0.6.0',
-          ServerDevVersion: doc.ServerDevVersion || '0.0.0.1',
-          IsOnline: doc.IsOnline ?? true,
-          IsDevOnline: doc.IsDevOnline ?? false
-        }
-      : {
-          correctversion: true,
-          serverVersion: '1.0.6.0',
-          ServerDevVersion: '0.0.0.1',
-          IsOnline: true,
-          IsDevOnline: false
-        };
-
+    const doc = getDBStatus().connected ? await ServerInfo.findOne().lean() : null;
+    const serverInfo = buildServerInfoDoc(doc);
     return res.status(200).json({
       status: serverInfo.IsOnline ? 1 : 0,
       data: { serverInfo },
@@ -90,30 +93,81 @@ router.all('/player/gameplay/authenstatus', async (req, res) => {
   return res.status(200).json({ status: 1, authenticated: true });
 });
 
+// ---------- INVENTORY & ITEMS (ALL 3,429 ITEMS FREE) ----------
+
 // GET|POST /live/player/inventory/getAll
 router.all('/player/inventory/getAll', async (req, res) => {
   const all = inventoryService.getAllItemsGrouped();
   let savedInventory = {};
+  let playerDoc = null;
   if (getDBStatus().connected) {
     const resolved = await resolvePlayerByToken(req);
-    if (resolved.player && resolved.player.inventory) {
-      savedInventory = resolved.player.inventory;
+    if (resolved.player) {
+      playerDoc = resolved.player;
+      savedInventory = resolved.player.inventory || {};
     }
   }
   return res.status(200).json({
     status: 1,
     unlockAll: all.unlockAll,
     price: 0,
+    totalCount: all.totalCount,
+    coin: playerDoc ? (playerDoc.coin ?? 5000) : 5000,
+    amethyst: playerDoc ? (playerDoc.amethyst ?? 5000) : 5000,
+    amulet: playerDoc ? (playerDoc.amulet ?? 5000) : 5000,
+    ...all.inventoryByCategory,
     items: all.items,
     grouped: all.grouped,
     data: {
+      ...all.inventoryByCategory,
       ...savedInventory,
       unlockAll: all.unlockAll,
+      totalCount: all.totalCount,
+      coin: playerDoc ? (playerDoc.coin ?? 5000) : 5000,
+      amethyst: playerDoc ? (playerDoc.amethyst ?? 5000) : 5000,
+      amulet: playerDoc ? (playerDoc.amulet ?? 5000) : 5000,
       items: all.items,
       grouped: all.grouped
     }
   });
 });
+
+// GET|POST /live/item/listall (FIXED typo from /live/ilem/listall)
+function handleListAllItems(_req, res) {
+  const all = inventoryService.getAllItemsGrouped();
+  return res.status(200).json({
+    status: 1,
+    unlockAll: all.unlockAll,
+    totalCount: all.totalCount,
+    categories: all.categories,
+    ...all.inventoryByCategory,
+    items: all.items,
+    grouped: all.grouped,
+    data: {
+      ...all.inventoryByCategory,
+      items: all.items,
+      totalCount: all.totalCount
+    }
+  });
+}
+router.all('/item/listall', handleListAllItems);
+router.all('/ilem/listall', handleListAllItems);
+
+// Category shortcuts
+router.all('/player/characters/get', (_req, res) => {
+  const list = inventoryService.getItemsByCategory('character');
+  return res.json({ status: 1, count: list.length, data: list });
+});
+router.all('/player/skins/get', (_req, res) => {
+  const list = inventoryService.getItemsByCategory('skin');
+  return res.json({ status: 1, count: list.length, data: list });
+});
+router.all('/player/curserelic/get', (_req, res) => {
+  const list = inventoryService.getItemsByCategory('curserelic');
+  return res.json({ status: 1, count: list.length, relics: list, data: list });
+});
+
+// ---------- CHARACTER SLOT, PROFILE, STICKER, CURRENCY ----------
 
 // GET|POST /live/player/characterslot/get
 router.all('/player/characterslot/get', async (req, res) => {
@@ -123,7 +177,10 @@ router.all('/player/characterslot/get', async (req, res) => {
       return res.status(200).json({
         status: 1,
         slots: resolved.player.characterSlot || {},
-        data: { characterSlot: resolved.player.characterSlot || {}, role: resolved.player.role || 'survivor' }
+        data: {
+          characterSlot: resolved.player.characterSlot || {},
+          role: resolved.player.role || 'survivor'
+        }
       });
     }
   }
@@ -137,9 +194,12 @@ router.all('/player/characterslot/edit', async (req, res, next) => {
     if (!player) return;
 
     const { characterSlot, slots, role } = req.body || {};
-    const update = {};
+    const update = { lastOnline: new Date() };
     if (characterSlot !== undefined || slots !== undefined) {
       update.characterSlot = characterSlot !== undefined ? characterSlot : slots;
+    } else if (req.body && Object.keys(req.body).length > 0) {
+      // Save raw slot payload when game sends flat character slot fields
+      update.characterSlot = req.body;
     }
     if (role === 'survivor' || role === 'hunter') {
       update.role = role;
@@ -147,7 +207,7 @@ router.all('/player/characterslot/edit', async (req, res, next) => {
 
     const updated = await Player.findOneAndUpdate(
       { steamId: player.steamId },
-      { $set: { ...update, lastOnline: new Date() } },
+      { $set: update },
       { new: true }
     ).lean();
 
@@ -164,6 +224,28 @@ router.all('/player/characterslot/edit', async (req, res, next) => {
   }
 });
 
+// GET|POST /live/player/profile/get
+router.all('/player/profile/get', async (req, res) => {
+  if (getDBStatus().connected) {
+    const resolved = await resolvePlayerByToken(req);
+    if (resolved.player) {
+      return res.status(200).json({
+        status: 1,
+        data: {
+          steamId: resolved.player.steamId,
+          displayName: resolved.player.displayName || resolved.player.username,
+          profile: resolved.player.profile || {},
+          coin: resolved.player.coin ?? 5000,
+          amethyst: resolved.player.amethyst ?? 5000,
+          amulet: resolved.player.amulet ?? 5000,
+          stickerSlot: resolved.player.stickerSlot || {}
+        }
+      });
+    }
+  }
+  return res.status(200).json({ status: 1, data: { profile: {}, coin: 5000, amethyst: 5000, amulet: 5000 } });
+});
+
 // POST|PUT /live/player/profile/edit
 router.all('/player/profile/edit', async (req, res, next) => {
   try {
@@ -173,6 +255,7 @@ router.all('/player/profile/edit', async (req, res, next) => {
     const { profile, displayName, name } = req.body || {};
     const update = { lastOnline: new Date() };
     if (profile !== undefined) update.profile = profile;
+    else if (req.body && Object.keys(req.body).length > 0) update.profile = { ...(player.profile || {}), ...req.body };
     if (displayName !== undefined || name !== undefined) {
       update.displayName = String(displayName || name).trim();
     }
@@ -196,6 +279,20 @@ router.all('/player/profile/edit', async (req, res, next) => {
   }
 });
 
+// GET|POST /live/player/sticker/get
+router.all('/player/sticker/get', async (req, res) => {
+  if (getDBStatus().connected) {
+    const resolved = await resolvePlayerByToken(req);
+    if (resolved.player) {
+      return res.status(200).json({
+        status: 1,
+        data: { stickerSlot: resolved.player.stickerSlot || {} }
+      });
+    }
+  }
+  return res.status(200).json({ status: 1, data: { stickerSlot: {} } });
+});
+
 // POST|PUT /live/player/sticker/edit
 router.all('/player/sticker/edit', async (req, res, next) => {
   try {
@@ -203,10 +300,7 @@ router.all('/player/sticker/edit', async (req, res, next) => {
     if (!player) return;
 
     const { stickerSlot, stickers } = req.body || {};
-    const nextStickerSlot = stickerSlot !== undefined ? stickerSlot : stickers;
-    if (nextStickerSlot === undefined) {
-      return res.status(400).json({ status: 0, error: 'stickerSlot is required' });
-    }
+    const nextStickerSlot = stickerSlot !== undefined ? stickerSlot : (stickers !== undefined ? stickers : req.body);
 
     const updated = await Player.findOneAndUpdate(
       { steamId: player.steamId },
@@ -241,10 +335,10 @@ router.all('/player/playerstat/get', async (req, res) => {
       });
     }
   }
-  return res.status(200).json({ status: 1, stats: {}, data: {} });
+  return res.status(200).json({ status: 1, stats: {}, data: { coin: 5000, amethyst: 5000, amulet: 5000 } });
 });
 
-// GET|POST /live/player/gethan (currencies / balance)
+// GET|POST /live/player/gethan (currencies: coin, amethyst, amulet)
 router.all('/player/gethan', async (req, res) => {
   if (getDBStatus().connected) {
     const resolved = await resolvePlayerByToken(req);
@@ -262,18 +356,152 @@ router.all('/player/gethan', async (req, res) => {
   return res.status(200).json({ status: 1, data: { coin: 5000, amethyst: 5000, amulet: 5000 } });
 });
 
-// Standard safe responses for other /live endpoints the game checks during startup
-router.all('/player/curserelic/get', (_req, res) => res.json({ status: 1, relics: [], data: [] }));
+// ---------- STORE & PRODUCT LISTING (FREE) ----------
+
+router.all('/store/list', (_req, res) => {
+  const skins = inventoryService.getItemsByCategory('skin').slice(0, 100);
+  const chars = inventoryService.getItemsByCategory('character');
+  const items = [...chars, ...skins].map((i) => ({
+    id: i.itemId,
+    itemId: i.itemId,
+    category: i.category,
+    name: i.name,
+    price: 0,
+    currency: 'coin',
+    isFree: true
+  }));
+  return res.json({ status: 1, store: items, data: items });
+});
+
+router.all('/productlisting/list', (_req, res) => {
+  const bundles = inventoryService.getItemsByCategory('bundle').map((i) => ({
+    id: i.itemId,
+    itemId: i.itemId,
+    category: 'bundle',
+    name: i.name,
+    price: 0,
+    currency: 'coin',
+    isFree: true
+  }));
+  return res.json({ status: 1, products: bundles, data: bundles });
+});
+
+router.all('/store/productlisting/list/tag', (_req, res) => {
+  return res.json({
+    status: 1,
+    tags: ['all', 'character', 'skin', 'costume', 'bundle', 'free'],
+    data: ['all', 'character', 'skin', 'costume', 'bundle', 'free']
+  });
+});
+
+router.all('/store/buy', async (req, res) => {
+  const { itemId, productId } = req.body || {};
+  const id = itemId || productId || 'unknown';
+  return res.json({
+    status: 1,
+    message: 'Purchased for free.',
+    data: { itemId: id, pricePaid: 0, unlocked: true }
+  });
+});
+
+// ---------- GACHA (FREE ROLLS) ----------
+
+router.all('/gacha/static/api/banner', (_req, res) => {
+  const banners = [
+    {
+      bannerId: 'mirage_default_banner',
+      name: 'Mirage All-Items Free Banner',
+      cost: 0,
+      currency: 'coin',
+      active: true
+    }
+  ];
+  return res.json({ status: 1, banners, data: banners });
+});
+
+router.all('/gacha/roll', (req, res) => {
+  const count = Math.min(Math.max(Number((req.body && req.body.count) || 1), 1), 10);
+  const pool = inventoryService.getAllItemsGrouped().items;
+  const rewards = [];
+  for (let i = 0; i < count; i++) {
+    if (pool.length === 0) break;
+    const picked = pool[Math.floor(Math.random() * pool.length)];
+    rewards.push({ ...picked, cost: 0 });
+  }
+  return res.json({ status: 1, cost: 0, rewards, data: rewards });
+});
+
+// ---------- MATCHMAKING (4v1 & 4v4) ----------
+
+router.post('/matchmaking/queue', async (req, res, next) => {
+  try {
+    const body = req.body || {};
+    const playerId = body.playerId || req.header('x-steam-id') || 'unknown';
+    const result = await matchmakingService.joinQueue({
+      playerId,
+      username: body.username || '',
+      role: body.role || 'survivor',
+      mode: body.mode || 'quickplay',
+      region: body.region || 'Asia'
+    });
+    return res.status(result.match ? 200 : 202).json({ status: 1, data: result });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/matchmaking/4v4/queue', async (req, res, next) => {
+  try {
+    const body = req.body || {};
+    const playerId = body.playerId || req.header('x-steam-id') || 'unknown';
+    const result = await matchmakingService.joinQueue({
+      playerId,
+      username: body.username || '',
+      role: body.role || 'team_a',
+      mode: '4v4',
+      region: body.region || 'Asia'
+    });
+    return res.status(result.match ? 200 : 202).json({ status: 1, data: result });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/matchmaking/status/:ticketId', async (req, res, next) => {
+  try {
+    const result = await matchmakingService.getTicketStatus(req.params.ticketId);
+    if (!result) return res.status(404).json({ status: 0, error: 'ticket_not_found' });
+    return res.json({ status: 1, data: result });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/matchmaking/cancel/:ticketId', async (req, res, next) => {
+  try {
+    const result = await matchmakingService.cancelQueue(req.params.ticketId);
+    if (!result) return res.status(404).json({ status: 0, error: 'ticket_not_found' });
+    return res.json({ status: 1, data: result });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.all('/matchmaking/maps', (_req, res) => {
+  const maps = matchmakingService.getMaps();
+  return res.json({ status: 1, data: maps });
+});
+
+router.all('/matchmaking/regions', (_req, res) => {
+  const regions = matchmakingService.getRegions();
+  return res.json({ status: 1, data: regions });
+});
+
+// ---------- GAMEPLAY, IMMORTAL, BONUS, MAILBOX, TREASURE ----------
+
 router.all('/player/gameplay/endgameresult', (_req, res) => res.json({ status: 1, message: 'result saved' }));
 router.all('/player/gameplay/callback', (_req, res) => res.json({ status: 1 }));
 router.all('/player/gameplay/endgamestatus', (_req, res) => res.json({ status: 1, ended: true }));
-router.all('/productlisting/list', (_req, res) => res.json({ status: 1, products: [], data: [] }));
-router.all('/ilem/listall', (_req, res) => {
-  const all = inventoryService.getAllItemsGrouped();
-  return res.json({ status: 1, items: all.items, data: all.items });
-});
-router.all('/store/list', (_req, res) => res.json({ status: 1, store: [], data: [] }));
-router.all('/store/productlisting/list/tag', (_req, res) => res.json({ status: 1, tags: [], data: [] }));
 router.all('/immortal/player/get', async (req, res) => {
   if (getDBStatus().connected) {
     const resolved = await resolvePlayerByToken(req);
@@ -287,7 +515,12 @@ router.all('/immortal/player/getmatch', (_req, res) => res.json({ status: 1, mat
 router.all('/immortal/get', (_req, res) => res.json({ status: 1, data: {} }));
 router.all('/bonus/api/get_bonus_data', (_req, res) => res.json({ status: 1, bonus: {}, data: {} }));
 router.all('/mailbox/get', (_req, res) => res.json({ status: 1, mails: [], data: [] }));
-router.all('/gacha/static/api/banner', (_req, res) => res.json({ status: 1, banners: [], data: [] }));
 router.all('/treasure/api/progress/get', (_req, res) => res.json({ status: 1, progress: 0, data: { progress: 0 } }));
+
+// Log any remaining unknown /live routes so we can add exact handlers if needed
+router.use((req, res) => {
+  console.warn(`[LIVE 404] ${req.method} /live${req.url}`);
+  return res.status(404).json({ status: 0, error: 'live_route_not_found', path: `/live${req.url}` });
+});
 
 module.exports = router;

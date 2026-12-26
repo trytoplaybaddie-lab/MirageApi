@@ -228,12 +228,15 @@ async function loginStarter(payload = {}, headers = {}) {
       banStatus: playerData.banStatus || {},
       playerRecord: playerData.playerRecord || {},
       immortalData: playerData.immortalData || [],
+      inventory: allItems.inventoryByCategory,
       isOnline: true,
       unlockAllItems: freeAll
     },
+    inventory: allItems.inventoryByCategory,
     inventorySummary: {
       unlockAll: freeAll,
       count: allItems.totalCount,
+      categories: allItems.categories,
       price: 0
     },
     data: {
@@ -249,6 +252,7 @@ async function loginStarter(payload = {}, headers = {}) {
       role: playerData.role || 'survivor',
       banStatus: playerData.banStatus || {},
       playerRecord: playerData.playerRecord || {},
+      inventory: allItems.inventoryByCategory,
       immortalData: playerData.immortalData || [],
       serverInfo,
       serverinfo: serverInfo,

@@ -4,7 +4,8 @@ const matchPlayerSchema = new mongoose.Schema(
   {
     playerId: { type: String, required: true },
     username: { type: String, default: '' },
-    role: { type: String, enum: ['survivor', 'hunter'], required: true },
+    role: { type: String, enum: ['survivor', 'hunter', 'team_a', 'team_b'], required: true },
+    team: { type: String, enum: ['A', 'B'], default: 'A' },
     ticketId: { type: String, required: true }
   },
   { _id: false }
@@ -20,12 +21,12 @@ const matchSessionSchema = new mongoose.Schema(
     },
     mode: {
       type: String,
-      enum: ['quickplay', 'ranked', 'custom'],
+      enum: ['quickplay', 'ranked', '4v4', 'custom'],
       default: 'quickplay'
     },
     region: {
       type: String,
-      default: 'SEA',
+      default: 'Asia',
       trim: true
     },
     status: {
@@ -44,7 +45,7 @@ const matchSessionSchema = new mongoose.Schema(
     },
     mapId: {
       type: String,
-      default: 'default'
+      default: 'LV_Hospital'
     }
   },
   {

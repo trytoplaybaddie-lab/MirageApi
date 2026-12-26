@@ -28,29 +28,67 @@ function extractSessionToken(req) {
   if (authHeader && authHeader.toLowerCase().startsWith('bearer ')) {
     return authHeader.slice(7).trim();
   }
+  const body = req.body || {};
+  const query = req.query || {};
   return (
     req.header('x-session-token') ||
     req.header('session_token') ||
-    (req.body && (req.body.session_token || req.body.sessionToken)) ||
-    (req.query && (req.query.session_token || req.query.sessionToken)) ||
+    req.header('sessiontoken') ||
+    body.session_token ||
+    body.sessionToken ||
+    body.SessionToken ||
+    body.token ||
+    body.accessToken ||
+    query.session_token ||
+    query.sessionToken ||
+    query.token ||
     null
   );
 }
 
+function extractSteamIdHeaderOrBody(req) {
+  const body = req.body || {};
+  const query = req.query || {};
+  const value =
+    req.header('x-steam-id') ||
+    req.header('x-player-id') ||
+    body.steamId ||
+    body.steam_id ||
+    body.playerId ||
+    body.player_id ||
+    query.steamId ||
+    query.steam_id ||
+    null;
+  return value ? String(value).trim() : null;
+}
+
 async function resolvePlayerByToken(req) {
   const token = extractSessionToken(req);
-  if (!token) return { error: 'AUTH_TOKEN_MISSING', message: 'Missing session_token.' };
-
-  const player = await Player.findOne({
-    $or: [{ session_token: token }, { sessionToken: token }]
-  });
-  if (!player) return { error: 'AUTH_TOKEN_INVALID', message: 'Invalid session_token.' };
-
-  if (player.sessionExpiresAt && player.sessionExpiresAt.getTime() <= Date.now()) {
-    return { error: 'AUTH_TOKEN_EXPIRED', message: 'session_token has expired.' };
+  if (token) {
+    const player = await Player.findOne({
+      $or: [{ session_token: token }, { sessionToken: token }]
+    });
+    if (player) {
+      if (player.sessionExpiresAt && player.sessionExpiresAt.getTime() <= Date.now()) {
+        return { error: 'AUTH_TOKEN_EXPIRED', message: 'session_token has expired.' };
+      }
+      return { player, token };
+    }
   }
 
-  return { player, token };
+  // Fallback: resolve by x-steam-id injected by HSHO:Mirage launcher
+  const steamId = extractSteamIdHeaderOrBody(req);
+  if (steamId) {
+    const player = await Player.findOne({
+      $or: [{ steamId }, { playerId: steamId }]
+    });
+    if (player) {
+      return { player, token: token || null, resolvedBy: 'steamId' };
+    }
+  }
+
+  if (!token) return { error: 'AUTH_TOKEN_MISSING', message: 'Missing session_token.' };
+  return { error: 'AUTH_TOKEN_INVALID', message: 'Invalid session_token.' };
 }
 
 async function requireSessionToken(req, res, next) {
@@ -76,5 +114,6 @@ module.exports = {
   requireDB,
   requireSessionToken,
   extractSessionToken,
+  extractSteamIdHeaderOrBody,
   resolvePlayerByToken
 };

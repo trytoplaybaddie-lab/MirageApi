@@ -5,22 +5,46 @@ const { getDBStatus } = require('../config/db');
 
 const INVENTORY_DIR = path.join(__dirname, '..', '..', 'data', 'static', 'inventory');
 const CATALOG_PATH = path.join(INVENTORY_DIR, 'catalog.json');
-const EXAMPLE_CATALOG_PATH = path.join(INVENTORY_DIR, 'catalog.example.json');
+
+let _cachedCatalog = null;
+let _cachedMtimeMs = 0;
 
 function isFreeAllEnabled() {
   return process.env.FREE_ALL_ITEMS !== 'false';
 }
 
+function normalizeEntry(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const itemId = raw.id || raw.itemId;
+  if (!itemId) return null;
+  return {
+    itemId: String(itemId),
+    category: String(raw.c || raw.category || 'item'),
+    name: String(raw.name || itemId),
+    role: raw.role || 'any',
+    defaultQuantity: raw.defaultQuantity,
+    price: 0,
+    isFree: true
+  };
+}
+
 function loadCatalog() {
-  const filePath = fs.existsSync(CATALOG_PATH) ? CATALOG_PATH : EXAMPLE_CATALOG_PATH;
-  if (!fs.existsSync(filePath)) {
+  if (!fs.existsSync(CATALOG_PATH)) {
     return [];
   }
 
   try {
-    const raw = fs.readFileSync(filePath, 'utf8');
+    const stat = fs.statSync(CATALOG_PATH);
+    if (_cachedCatalog && stat.mtimeMs === _cachedMtimeMs) {
+      return _cachedCatalog;
+    }
+    const raw = fs.readFileSync(CATALOG_PATH, 'utf8');
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    _cachedCatalog = Array.isArray(parsed)
+      ? parsed.map(normalizeEntry).filter(Boolean)
+      : [];
+    _cachedMtimeMs = stat.mtimeMs;
+    return _cachedCatalog;
   } catch (err) {
     console.error('[Inventory] Failed to load catalog:', err.message);
     return [];
@@ -33,13 +57,79 @@ function buildUnlockedItemsFromCatalog(catalog) {
 
   return catalog.map((item) => ({
     itemId: item.itemId,
-    category: item.category || 'item',
-    name: item.name || item.itemId,
-    role: item.role || 'any',
-    quantity: item.category === 'consumable' ? item.defaultQuantity || safeQty : 1,
+    category: item.category,
+    name: item.name,
+    role: item.role,
+    quantity: item.category === 'consumable' || item.category === 'offering' || item.category === 'ritual'
+      ? item.defaultQuantity || safeQty
+      : 1,
     unlocked: true,
     pricePaid: 0
   }));
+}
+
+function getItemsByCategory(category) {
+  const cat = String(category || '').toLowerCase();
+  const catalog = loadCatalog();
+  const filtered = cat ? catalog.filter((i) => i.category.toLowerCase() === cat) : catalog;
+  return buildUnlockedItemsFromCatalog(filtered);
+}
+
+const PLURAL_KEY_MAP = {
+  character: 'characters',
+  skin: 'skins',
+  costume: 'costumes',
+  head: 'heads',
+  back: 'backs',
+  cosmetic: 'cosmetics',
+  perk_active: 'perkActive',
+  perk_passive: 'perkPassive',
+  consumable: 'consumables',
+  curserelic: 'curseRelics',
+  offering: 'offerings',
+  ritual: 'rituals',
+  talisman: 'talismans',
+  effect: 'effects',
+  emote: 'emotes',
+  pose: 'poses',
+  profile: 'profiles',
+  sticker: 'stickers',
+  bundle: 'bundles',
+  currency: 'currencies'
+};
+
+function getAllItemsGrouped() {
+  const catalog = loadCatalog();
+  const unlocked = buildUnlockedItemsFromCatalog(catalog);
+  const grouped = {};
+  const inventoryByCategory = {};
+
+  for (const item of unlocked) {
+    if (!grouped[item.category]) grouped[item.category] = [];
+    grouped[item.category].push(item);
+
+    const pluralKey = PLURAL_KEY_MAP[item.category] || item.category;
+    if (!inventoryByCategory[pluralKey]) inventoryByCategory[pluralKey] = [];
+    inventoryByCategory[pluralKey].push({
+      id: item.itemId,
+      itemId: item.itemId,
+      name: item.name,
+      quantity: item.quantity,
+      owned: true,
+      unlocked: true,
+      isFree: true
+    });
+  }
+
+  return {
+    unlockAll: isFreeAllEnabled(),
+    price: 0,
+    totalCount: unlocked.length,
+    categories: Object.keys(grouped).sort(),
+    grouped,
+    inventoryByCategory,
+    items: unlocked
+  };
 }
 
 async function getPlayerInventory(playerId) {
@@ -108,37 +198,10 @@ async function unlockAllItemsInDB(playerId) {
   };
 }
 
-function getAllItemsGrouped() {
-  const catalog = loadCatalog();
-  const unlocked = buildUnlockedItemsFromCatalog(catalog);
-  const grouped = {
-    character: [],
-    skin: [],
-    perk: [],
-    consumable: [],
-    other: []
-  };
-
-  for (const item of unlocked) {
-    if (Object.prototype.hasOwnProperty.call(grouped, item.category)) {
-      grouped[item.category].push(item);
-    } else {
-      grouped.other.push(item);
-    }
-  }
-
-  return {
-    unlockAll: isFreeAllEnabled(),
-    price: 0,
-    totalCount: unlocked.length,
-    grouped,
-    items: unlocked
-  };
-}
-
 module.exports = {
   isFreeAllEnabled,
   loadCatalog,
+  getItemsByCategory,
   getAllItemsGrouped,
   getPlayerInventory,
   unlockAllItemsInDB
