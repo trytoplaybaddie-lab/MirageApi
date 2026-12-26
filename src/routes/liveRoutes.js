@@ -121,14 +121,25 @@ router.all('/player/inventory/getAll', async (req, res) => {
       savedInventory = resolved.player.inventory || {};
     }
   }
+  const coinVal = playerDoc ? (playerDoc.coin ?? 5000) : 5000;
+  const gemVal = playerDoc ? (playerDoc.amethyst ?? 5000) : 5000;
+  const tokenVal = playerDoc ? (playerDoc.amulet ?? 5000) : 5000;
+  const characterIds = (all.inventoryByCategory.characters || []).map((x) => x.itemId);
+
   return res.status(200).json({
     status: 1,
     unlockAll: all.unlockAll,
     price: 0,
     totalCount: all.totalCount,
-    coin: playerDoc ? (playerDoc.coin ?? 5000) : 5000,
-    amethyst: playerDoc ? (playerDoc.amethyst ?? 5000) : 5000,
-    amulet: playerDoc ? (playerDoc.amulet ?? 5000) : 5000,
+    Coin: coinVal,
+    Gem: gemVal,
+    Token: tokenVal,
+    coin: coinVal,
+    gem: gemVal,
+    token: tokenVal,
+    amethyst: gemVal,
+    amulet: tokenVal,
+    CharacterList: characterIds,
     ...all.inventoryByCategory,
     items: all.items,
     grouped: all.grouped,
@@ -137,9 +148,15 @@ router.all('/player/inventory/getAll', async (req, res) => {
       ...savedInventory,
       unlockAll: all.unlockAll,
       totalCount: all.totalCount,
-      coin: playerDoc ? (playerDoc.coin ?? 5000) : 5000,
-      amethyst: playerDoc ? (playerDoc.amethyst ?? 5000) : 5000,
-      amulet: playerDoc ? (playerDoc.amulet ?? 5000) : 5000,
+      Coin: coinVal,
+      Gem: gemVal,
+      Token: tokenVal,
+      coin: coinVal,
+      gem: gemVal,
+      token: tokenVal,
+      amethyst: gemVal,
+      amulet: tokenVal,
+      CharacterList: characterIds,
       items: all.items,
       grouped: all.grouped
     }

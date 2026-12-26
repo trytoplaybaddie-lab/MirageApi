@@ -113,6 +113,7 @@ async function loginStarter(payload = {}, headers = {}) {
   for (const [catKey, arr] of Object.entries(allItems.inventoryByCategory || {})) {
     compactInventoryIds[catKey] = arr.map((x) => x.itemId);
   }
+  const characterIds = compactInventoryIds.characters || [];
   const defaultImmortalData = [
     'Belle_Cutter_00007',
     'Ratri_Bracelet_00004',
@@ -216,14 +217,37 @@ async function loginStarter(payload = {}, headers = {}) {
     playerData = player;
   }
 
+  const coinVal = playerData.coin ?? 5000;
+  const gemVal = playerData.amethyst ?? 5000;
+  const tokenVal = playerData.amulet ?? 5000;
+  const levelVal = playerData.level ?? 100;
+  const expVal = playerData.exp ?? 999999;
+
   return {
     status: 1,
     success: true,
     error: null,
     message: 'Login successful.',
     session_token: sessionToken,
+    PlayerSessionID: sessionToken,
     expiresAt: sessionExpiresAt.toISOString(),
     steamId: cleanSteamId,
+    CSteamID: cleanSteamId,
+    PlayerId: playerData.playerId || cleanSteamId,
+    Name: playerData.displayName || cleanUsername,
+    Coin: coinVal,
+    Gem: gemVal,
+    Token: tokenVal,
+    Level: levelVal,
+    Exp: expVal,
+    coin: coinVal,
+    gem: gemVal,
+    token: tokenVal,
+    amethyst: gemVal,
+    amulet: tokenVal,
+    level: levelVal,
+    exp: expVal,
+    CharacterList: characterIds,
     IsOnline: serverInfo.IsOnline,
     isOnline: serverInfo.IsOnline,
     IsDevOnline: serverInfo.IsDevOnline,
@@ -234,18 +258,31 @@ async function loginStarter(payload = {}, headers = {}) {
     serverinfo: serverInfo,
     user: {
       playerId: playerData.playerId || cleanSteamId,
+      PlayerId: playerData.playerId || cleanSteamId,
       steamId: playerData.steamId,
+      CSteamID: playerData.steamId,
       username: playerData.username || cleanUsername,
       displayName: playerData.displayName || cleanUsername,
-      coin: playerData.coin ?? 5000,
-      amethyst: playerData.amethyst ?? 5000,
-      amulet: playerData.amulet ?? 5000,
-      level: playerData.level ?? 100,
-      exp: playerData.exp ?? 999999,
+      Name: playerData.displayName || cleanUsername,
+      coin: coinVal,
+      gem: gemVal,
+      token: tokenVal,
+      amethyst: gemVal,
+      amulet: tokenVal,
+      Coin: coinVal,
+      Gem: gemVal,
+      Token: tokenVal,
+      level: levelVal,
+      Level: levelVal,
+      exp: expVal,
+      Exp: expVal,
+      CharacterList: characterIds,
       currency: {
-        coin: playerData.coin ?? 5000,
-        amethyst: playerData.amethyst ?? 5000,
-        amulet: playerData.amulet ?? 5000
+        coin: coinVal,
+        gem: gemVal,
+        token: tokenVal,
+        amethyst: gemVal,
+        amulet: tokenVal
       },
       role: playerData.role || 'survivor',
       profile: playerData.profile || {},
@@ -253,7 +290,7 @@ async function loginStarter(payload = {}, headers = {}) {
       stickerSlot: playerData.stickerSlot || {},
       banStatus: playerData.banStatus || {},
       playerRecord: playerData.playerRecord || {},
-      immortalData: playerData.immortalData || [],
+      immortalData: playerData.immortalData || defaultImmortalData,
       inventory: allItems.inventoryByCategory,
       isOnline: true,
       unlockAllItems: freeAll
@@ -267,18 +304,32 @@ async function loginStarter(payload = {}, headers = {}) {
     },
     data: {
       session_token: sessionToken,
+      PlayerSessionID: sessionToken,
       steamId: cleanSteamId,
+      CSteamID: cleanSteamId,
       playerId: playerData.playerId || cleanSteamId,
+      PlayerId: playerData.playerId || cleanSteamId,
+      Name: playerData.displayName || cleanUsername,
       profile: playerData.profile || {},
-      coin: playerData.coin ?? 5000,
-      amethyst: playerData.amethyst ?? 5000,
-      amulet: playerData.amulet ?? 5000,
-      level: playerData.level ?? 100,
-      exp: playerData.exp ?? 999999,
+      coin: coinVal,
+      gem: gemVal,
+      token: tokenVal,
+      amethyst: gemVal,
+      amulet: tokenVal,
+      Coin: coinVal,
+      Gem: gemVal,
+      Token: tokenVal,
+      level: levelVal,
+      Level: levelVal,
+      exp: expVal,
+      Exp: expVal,
+      CharacterList: characterIds,
       currency: {
-        coin: playerData.coin ?? 5000,
-        amethyst: playerData.amethyst ?? 5000,
-        amulet: playerData.amulet ?? 5000
+        coin: coinVal,
+        gem: gemVal,
+        token: tokenVal,
+        amethyst: gemVal,
+        amulet: tokenVal
       },
       characterSlot: playerData.characterSlot || {},
       stickerSlot: playerData.stickerSlot || {},
@@ -286,7 +337,7 @@ async function loginStarter(payload = {}, headers = {}) {
       banStatus: playerData.banStatus || {},
       playerRecord: playerData.playerRecord || {},
       inventory: allItems.inventoryByCategory,
-      immortalData: playerData.immortalData || [],
+      immortalData: playerData.immortalData || defaultImmortalData,
       serverInfo,
       serverinfo: serverInfo,
       IsOnline: serverInfo.IsOnline,
