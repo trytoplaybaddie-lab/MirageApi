@@ -9,23 +9,73 @@ function getSessionTTLMs() {
   return safeHours * 60 * 60 * 1000;
 }
 
-function extractSteamId(payload = {}) {
-  const direct =
-    payload.steamId ||
-    payload.steam_id ||
-    payload.playerId ||
-    payload.player_id ||
-    payload.id;
-  if (direct) return String(direct).trim();
+function findKeyCaseInsensitive(obj, targetKeys) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+  const entries = Object.entries(obj);
+  for (const key of targetKeys) {
+    const match = entries.find(([k]) => k.toLowerCase() === key.toLowerCase());
+    if (match && match[1] !== undefined && match[1] !== null && String(match[1]).trim() !== '') {
+      return String(match[1]).trim();
+    }
+  }
+  return null;
+}
 
-  if (Array.isArray(payload.Player) && payload.Player.length > 0) {
-    const p = payload.Player[0];
-    const nested = p.steamId || p.steam_id || p.playerId || p.player_id;
-    if (nested) return String(nested).trim();
+function extractSteamId(payload = {}, headers = {}) {
+  // 1. Header injected by HSHO:Mirage launcher from the running Steam app
+  const headerSteamId =
+    headers['x-steam-id'] ||
+    headers['x-player-id'] ||
+    headers['steamid'];
+  if (headerSteamId && String(headerSteamId).trim()) {
+    return String(headerSteamId).trim();
   }
 
-  if (payload.username) {
-    return `dev_steam_${Buffer.from(String(payload.username)).toString('hex').slice(0, 12)}`;
+  // 2. Direct / case-insensitive keys in JSON or form body
+  const candidateKeys = [
+    'steamId',
+    'steam_id',
+    'steamID',
+    'platformId',
+    'platform_id',
+    'playerId',
+    'player_id',
+    'userId',
+    'user_id',
+    'accountId',
+    'account_id',
+    'uid',
+    'id'
+  ];
+
+  const direct = findKeyCaseInsensitive(payload, candidateKeys);
+  if (direct) return direct;
+
+  // 3. Nested objects (Player[0], data, user, account)
+  if (Array.isArray(payload.Player) && payload.Player.length > 0) {
+    const nested = findKeyCaseInsensitive(payload.Player[0], candidateKeys);
+    if (nested) return nested;
+  }
+  for (const wrapper of ['data', 'user', 'account', 'player']) {
+    if (payload[wrapper] && typeof payload[wrapper] === 'object') {
+      const nested = findKeyCaseInsensitive(payload[wrapper], candidateKeys);
+      if (nested) return nested;
+    }
+  }
+
+  // 4. Scan serialized body for a Steam64 ID (7656119xxxxxxxxxx)
+  try {
+    const raw = JSON.stringify(payload || {});
+    const match = raw.match(/\b(7656119\d{10})\b/);
+    if (match) return match[1];
+  } catch {
+    // ignore serialization errors
+  }
+
+  // 5. Fallback to username if provided
+  const username = findKeyCaseInsensitive(payload, ['username', 'displayName', 'name']);
+  if (username) {
+    return `dev_steam_${Buffer.from(username).toString('hex').slice(0, 12)}`;
   }
 
   return null;
@@ -36,13 +86,21 @@ function extractSteamId(payload = {}) {
  * Issues a session_token tied to steamId and saves the full player document
  * into MongoDB (`players` collection) per HSHO CON.
  */
-async function loginStarter(payload = {}) {
-  const cleanSteamId = extractSteamId(payload);
+async function loginStarter(payload = {}, headers = {}) {
+  const keys = payload && typeof payload === 'object' ? Object.keys(payload) : [];
+  console.log('[Auth] Incoming login body keys:', keys.length > 0 ? keys.join(', ') : '(empty)');
+
+  const cleanSteamId = extractSteamId(payload, headers);
   if (!cleanSteamId) {
-    throw Object.assign(new Error('steamId or username is required.'), { statusCode: 400 });
+    console.warn('[Auth] Could not extract steamId/username from body keys:', keys);
+    throw Object.assign(
+      new Error('steamId or username is required.'),
+      { statusCode: 400, receivedKeys: keys }
+    );
   }
 
-  const cleanUsername = String(payload.username || cleanSteamId).trim();
+  const rawName = findKeyCaseInsensitive(payload, ['username', 'displayName', 'name', 'steamName']);
+  const cleanUsername = rawName || cleanSteamId;
   const sessionToken = crypto.randomBytes(32).toString('hex');
   const now = new Date();
   const sessionExpiresAt = new Date(now.getTime() + getSessionTTLMs());
@@ -90,7 +148,16 @@ async function loginStarter(payload = {}) {
           amulet: 5000,
           characterSlot: { survivor: [], hunter: [], activeSurvivor: null, activeHunter: null },
           role: 'survivor',
-          banStatus: { isBanned: false, reason: '', until: null, penaltyLevel: 0, warnings: 0, history: [], updatedAt: null, updatedBy: '' },
+          banStatus: {
+            isBanned: false,
+            reason: '',
+            until: null,
+            penaltyLevel: 0,
+            warnings: 0,
+            history: [],
+            updatedAt: null,
+            updatedBy: ''
+          },
           playerRecord: { survivor: {}, hunter: {} },
           stickerSlot: { survivor: [], hunter: [] },
           inventory: {},
