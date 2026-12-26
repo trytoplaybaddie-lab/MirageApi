@@ -1,0 +1,43 @@
+[
+  {
+    "itemId": "char_example_survivor_01",
+    "category": "character",
+    "role": "survivor",
+    "name": "Example Survivor 01",
+    "price": 0,
+    "isFree": true
+  },
+  {
+    "itemId": "char_example_hunter_01",
+    "category": "character",
+    "role": "hunter",
+    "name": "Example Hunter 01",
+    "price": 0,
+    "isFree": true
+  },
+  {
+    "itemId": "skin_example_01",
+    "category": "skin",
+    "role": "survivor",
+    "name": "Example Skin 01",
+    "price": 0,
+    "isFree": true
+  },
+  {
+    "itemId": "perk_example_01",
+    "category": "perk",
+    "role": "any",
+    "name": "Example Perk 01",
+    "price": 0,
+    "isFree": true
+  },
+  {
+    "itemId": "item_example_01",
+    "category": "consumable",
+    "role": "any",
+    "name": "Example Consumable 01",
+    "defaultQuantity": 999,
+    "price": 0,
+    "isFree": true
+  }
+]
