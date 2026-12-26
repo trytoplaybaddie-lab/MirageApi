@@ -162,21 +162,114 @@ router.all('/player/inventory/getAll', async (req, res) => {
   });
 });
 
-// Fast, complete item list (~280 KB instead of 4,182 KB)
+// Item catalog in the exact paginated object shape expected by the game client:
+// { status: 1, data: { next: {}, previous: {}, totalDocument, items: [{ _id, shortCode, title, description, tags, isActive, ... }] } }
+// Built strictly from Mirage's own clean inventory-bundle.json via inventoryAll.
+const ITEM_TYPE_BY_BUCKET = {
+  characters: 1,
+  skins: 2,
+  perks: 3,
+  profiles: 4,
+  stickers: 6,
+  heads: 7,
+  backs: 8,
+  costumes: 9,
+  rituals: 10,
+  cosmeticconsume: 11,
+  bundles: 12,
+  poses: 13,
+  effects: 14,
+  emotes: 15,
+  items: null
+};
+
+function buildTagsForBucket(bucket, itemId) {
+  const lower = String(itemId).toLowerCase();
+  const tags = new Set();
+
+  if (bucket === 'characters') tags.add('character');
+  else if (bucket === 'skins') tags.add('skin');
+  else if (bucket === 'perks') tags.add('perk');
+  else if (bucket === 'profiles') tags.add('profile');
+  else if (bucket === 'stickers') tags.add('sticker');
+  else if (bucket === 'heads') tags.add('head');
+  else if (bucket === 'backs') tags.add('back');
+  else if (bucket === 'costumes') tags.add('costume');
+  else if (bucket === 'rituals') tags.add('ritual');
+  else if (bucket === 'cosmeticconsume') tags.add('cosmetic');
+  else if (bucket === 'bundles') tags.add('bundle');
+  else if (bucket === 'poses') tags.add('pose');
+  else if (bucket === 'effects') tags.add('effect');
+  else if (bucket === 'emotes') tags.add('emote');
+  else tags.add('item');
+
+  const isHunter = lower.includes('hunter') || lower.includes('warden') || lower.includes('_hun_');
+  const isSurvivor = lower.includes('survivor') || lower.includes('visitor') || lower.includes('_sur_');
+  if (isHunter) tags.add('hunter');
+  if (isSurvivor) tags.add('survivor');
+  if (bucket === 'perks') {
+    if (isHunter) tags.add('perkhunter');
+    if (isSurvivor) tags.add('perksurvivor');
+  }
+  if (lower.startsWith('curse_')) {
+    tags.add('curse');
+    tags.add('hunter');
+  }
+  if (lower.startsWith('relic_')) {
+    tags.add('relic');
+    tags.add('survivor');
+  }
+
+  return [...tags];
+}
+
 let _listAllJsonCache = null;
-let _listAllCatalogRef = null;
+let _listAllCountRef = -1;
 function handleListAllItems(_req, res) {
-  const catalog = inventoryService.loadCatalog();
-  if (!_listAllJsonCache || _listAllCatalogRef !== catalog) {
-    const compactList = catalog.map((i) => i.itemId);
+  const state = inventoryAll.getInventoryAll();
+  const totalCheck = state.characters.length + state.skins.length + state.perks.length + state.items.length;
+
+  if (!_listAllJsonCache || _listAllCountRef !== totalCheck) {
+    const items = [];
+    const seen = new Set();
+    const buckets = [
+      'characters', 'skins', 'perks', 'profiles', 'stickers',
+      'heads', 'backs', 'costumes', 'rituals', 'cosmeticconsume',
+      'bundles', 'poses', 'effects', 'emotes', 'items'
+    ];
+
+    for (const bucket of buckets) {
+      const list = Array.isArray(state[bucket]) ? state[bucket] : [];
+      const itemType = ITEM_TYPE_BY_BUCKET[bucket] ?? null;
+      for (const id of list) {
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        items.push({
+          _id: id,
+          title: id,
+          description: id,
+          shortCode: id,
+          tags: buildTagsForBucket(bucket, id),
+          isActive: true,
+          thumbnailPath: '',
+          itemType,
+          currencyCostMap: null,
+          compensable: false,
+          compensateValue: { shortCode: 'Amulet', amount: 0 }
+        });
+      }
+    }
+
     _listAllJsonCache = JSON.stringify({
       status: 1,
-      unlockAll: true,
-      totalCount: compactList.length,
-      items: compactList,
-      data: compactList
+      data: {
+        next: {},
+        previous: {},
+        totalDocument: items.length,
+        items
+      }
     });
-    _listAllCatalogRef = catalog;
+    _listAllCountRef = totalCheck;
   }
   return res.status(200).type('application/json').send(_listAllJsonCache);
 }
