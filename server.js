@@ -75,6 +75,7 @@ app.get('/api/getall', gameDataController.getAll);
 
 // Game client compatibility routes (forwarded by HSHO:Mirage launcher)
 app.use('/live', liveRoutes);
+app.use('/preview', liveRoutes);
 app.use('/logapi', logApiRoutes);
 
 // 404 and Error Handlers

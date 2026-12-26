@@ -1399,6 +1399,40 @@ router.all('/immortal/player/getmatch', (_req, res) => res.json({ status: 1, dat
 router.all('/immortal/player/update', (_req, res) => res.json({ status: 1, error: null, message: 'updated' }));
 router.all('/immortal/get', (_req, res) => res.json({ status: 1, data: {} }));
 router.all('/bonus/api/get_bonus_data', (_req, res) => res.json({ status: 1, data: {} }));
+
+// ---------- IN-GAME SCROLLING BROADCAST (Ingame_Broadcast.uexp) ----------
+// Endpoint discovered from Mirage storage:
+//   GET /live/notification/api/messages?lang=en|th|zh|id|kr
+//   GET /preview/notification/api/messages?lang=en|th|zh|id|kr
+// Reads `id` and `text` from JSON (HTTP 200), or hides banner on HTTP 204.
+// Edit `serverinfo.AnnouncementOnline` (and `AnnouncementVersion`) in MongoDB to update live.
+router.all('/notification/api/messages', async (req, res) => {
+  const lang = String((req.query && req.query.lang) || (req.body && req.body.lang) || 'en').toLowerCase();
+  let text = 'Welcome to HSHO:Mirage Private Server!';
+  let version = '1.0.0';
+
+  if (getDBStatus().connected) {
+    const doc = await ServerInfo.findOne().lean().catch(() => null);
+    if (doc) {
+      if (doc.AnnouncementOnline !== undefined) {
+        text = String(doc.AnnouncementOnline || '').trim();
+      }
+      if (doc.AnnouncementVersion) {
+        version = String(doc.AnnouncementVersion);
+      }
+    }
+  }
+
+  if (!text) {
+    return res.status(204).end();
+  }
+
+  const id = `mirage_broadcast_${version}_${lang}`;
+  return res.status(200).json({
+    id,
+    text
+  });
+});
 // ---------- MAILBOX (WELCOME GIFT: 5,000 COIN / AMULET / AMETHYST) ----------
 const WELCOME_MAIL_ID = 'mirage_welcome_5000_v1';
 
