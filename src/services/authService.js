@@ -196,6 +196,74 @@ async function loginStarter(payload = {}, headers = {}) {
   const tokenVal = playerData.amulet ?? 5000;
   const levelVal = playerData.level ?? 100;
   const expVal = playerData.exp ?? 999999;
+  const playerIdVal = playerData.playerId || cleanSteamId;
+  const displayNameVal = playerData.displayName || cleanUsername;
+  const savedSlots =
+    playerData.characterSlot && typeof playerData.characterSlot === 'object' && Object.keys(playerData.characterSlot).length > 0
+      ? playerData.characterSlot
+      : {
+          hunterSlot: [],
+          survivorSlot: [],
+          characterhunteritem: 'Hunter_Belle',
+          characteritem: 'Survivor_Tim'
+        };
+  const savedProfile =
+    playerData.profile && typeof playerData.profile === 'object'
+      ? {
+          name: playerData.profile.name || displayNameVal,
+          displayName: playerData.profile.displayName || playerData.profile.name || displayNameVal,
+          avatar: playerData.profile.avatar || '',
+          frame: playerData.profile.frame || '',
+          title: playerData.profile.title || ''
+        }
+      : {
+          name: displayNameVal,
+          displayName: displayNameVal,
+          avatar: '',
+          frame: '',
+          title: ''
+        };
+
+  // Exact shape expected by YGG GetData Player -> data.player.*
+  // Discovered from YGGGameServiceFunctionLibrary.json in Mirage storage!
+  const yggPlayerObject = {
+    _id: playerData._id ? String(playerData._id) : playerIdVal,
+    id: playerIdVal,
+    playerId: playerIdVal,
+    PlayerId: playerIdVal,
+    GSID: playerIdVal,
+    steamId: cleanSteamId,
+    CSteamID: cleanSteamId,
+    session_token: sessionToken,
+    PlayerSessionID: sessionToken,
+    username: playerData.username || cleanUsername,
+    displayName: displayNameVal,
+    Name: displayNameVal,
+    coin: coinVal,
+    amethyst: gemVal,
+    amulet: tokenVal,
+    gem: gemVal,
+    token: tokenVal,
+    Coin: coinVal,
+    Gem: gemVal,
+    Token: tokenVal,
+    level: levelVal,
+    exp: expVal,
+    Level: levelVal,
+    Exp: expVal,
+    role: playerData.role || 'survivor',
+    profile: savedProfile,
+    characterSlot: savedSlots,
+    stickerSlot: playerData.stickerSlot || { survivor: [], hunter: [] },
+    banStatus: playerData.banStatus || { isBanned: false, reason: '', until: null, penaltyLevel: 0 },
+    playerRecord: playerData.playerRecord || { survivor: {}, hunter: {} },
+    immortalData: playerData.immortalData || DEFAULT_IMMORTAL_DATA,
+    inventory: {
+      characters: characterIds
+    },
+    isOnline: true,
+    lastOnline: now.toISOString()
+  };
 
   return {
     status: 1,
@@ -205,17 +273,17 @@ async function loginStarter(payload = {}, headers = {}) {
     session_token: sessionToken,
     authToken: sessionToken,
     PlayerSessionID: sessionToken,
-    userId: playerData.playerId || cleanSteamId,
+    userId: playerIdVal,
     expiresAt: sessionExpiresAt.toISOString(),
     steamId: cleanSteamId,
     CSteamID: cleanSteamId,
-    PlayerId: playerData.playerId || cleanSteamId,
-    GSID: playerData.playerId || cleanSteamId,
-    Name: playerData.displayName || cleanUsername,
-    displayName: playerData.displayName || cleanUsername,
+    PlayerId: playerIdVal,
+    GSID: playerIdVal,
+    Name: displayNameVal,
+    displayName: displayNameVal,
     Player: {
-      GSID: playerData.playerId || cleanSteamId,
-      displayName: playerData.displayName || cleanUsername
+      GSID: playerIdVal,
+      displayName: displayNameVal
     },
     PlayerBalance: {
       Coin: coinVal,
@@ -242,20 +310,22 @@ async function loginStarter(payload = {}, headers = {}) {
     serverInfo,
     serverinfo: serverInfo,
     unlockAllItems: freeAll,
+    player: yggPlayerObject,
     data: {
+      player: yggPlayerObject,
       session_token: sessionToken,
       authToken: sessionToken,
       PlayerSessionID: sessionToken,
-      userId: playerData.playerId || cleanSteamId,
+      userId: playerIdVal,
       steamId: cleanSteamId,
       CSteamID: cleanSteamId,
-      PlayerId: playerData.playerId || cleanSteamId,
-      GSID: playerData.playerId || cleanSteamId,
-      Name: playerData.displayName || cleanUsername,
-      displayName: playerData.displayName || cleanUsername,
+      PlayerId: playerIdVal,
+      GSID: playerIdVal,
+      Name: displayNameVal,
+      displayName: displayNameVal,
       Player: {
-        GSID: playerData.playerId || cleanSteamId,
-        displayName: playerData.displayName || cleanUsername
+        GSID: playerIdVal,
+        displayName: displayNameVal
       },
       PlayerBalance: {
         Coin: coinVal,
@@ -273,11 +343,11 @@ async function loginStarter(payload = {}, headers = {}) {
       amethyst: gemVal,
       amulet: tokenVal,
       role: playerData.role || 'survivor',
-      profile: playerData.profile || {},
-      characterSlot: playerData.characterSlot || {},
-      stickerSlot: playerData.stickerSlot || {},
-      playerRecord: playerData.playerRecord || {},
-      banStatus: playerData.banStatus || {},
+      profile: savedProfile,
+      characterSlot: savedSlots,
+      stickerSlot: playerData.stickerSlot || { survivor: [], hunter: [] },
+      playerRecord: playerData.playerRecord || { survivor: {}, hunter: {} },
+      banStatus: playerData.banStatus || { isBanned: false, reason: '', until: null, penaltyLevel: 0 },
       immortalData: playerData.immortalData || DEFAULT_IMMORTAL_DATA,
       CharacterList: characterIds,
       serverInfo,
