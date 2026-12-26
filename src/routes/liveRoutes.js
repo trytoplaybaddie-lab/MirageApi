@@ -1089,11 +1089,11 @@ router.all('/player/getban', async (req, res) => {
 const POT_MAX_PITY = 50;
 const POT_MAX_POINTS = 100;
 const POT_RATES = {
-  common: 60,     // rarity 1
-  uncommon: 22,   // rarity 2
-  rare: 10,       // rarity 3
-  epic: 5,        // rarity 4
-  legendary: 3    // rarity 5
+  common: 70,     // rarity 1
+  uncommon: 20,   // rarity 2
+  rare: 7,        // rarity 3
+  epic: 2,        // rarity 4
+  legendary: 1    // rarity 5
 };
 
 function rollRarityByPercent() {
@@ -1137,22 +1137,38 @@ router.all(['/lootboxgo/api/stat', '/lootboxgo/api/get', '/lootboxgo/api/list'],
 });
 
 // GET /live/lootboxgo/api/items?loot_box_short_code=Default_Gacha|Bullet_Gacha
+// Uses the exact { status: "success", data: { items: [{ short_code, name, type, rarity, amount, duplicate_exchange }] } }
+// schema expected by the Greedy Pot rates modal (COMMON 70% / UNCOMMON 20% / RARE 7% / EPIC 2% / LEGENDARY 1%).
 router.get('/lootboxgo/api/items', (req, res) => {
   const shortCode = String((req.query && req.query.loot_box_short_code) || 'Default_Gacha');
   const inv = inventoryAll.getInventoryAll();
-  const pool = [
-    ...inv.skins.slice(0, 40).map((id) => ({ id, shortCode: id, category: 'skin', rarity: '3', rate: POT_RATES.rare })),
-    ...inv.costumes.slice(0, 25).map((id) => ({ id, shortCode: id, category: 'costume', rarity: '4', rate: POT_RATES.epic })),
-    ...inv.heads.slice(0, 20).map((id) => ({ id, shortCode: id, category: 'head', rarity: '1', rate: POT_RATES.common })),
-    ...inv.backs.slice(0, 15).map((id) => ({ id, shortCode: id, category: 'back', rarity: '2', rate: POT_RATES.uncommon })),
-    ...inv.characters.slice(0, 10).map((id) => ({ id, shortCode: id, category: 'character', rarity: '5', rate: POT_RATES.legendary }))
+  const makeEntry = (id, type, rarity) => ({
+    short_code: id,
+    name: id,
+    type,
+    rarity,
+    amount: 1,
+    duplicate_exchange: {
+      enable: true,
+      short_code: 'coin',
+      amount: Number(rarity) * 100,
+      type: 'currency'
+    }
+  });
+  const items = [
+    ...inv.heads.slice(0, 15).map((id) => makeEntry(id, 'head', '1')),
+    ...inv.backs.slice(0, 15).map((id) => makeEntry(id, 'back', '2')),
+    ...inv.skins.slice(0, 20).map((id) => makeEntry(id, 'skin', '3')),
+    ...inv.costumes.slice(0, 15).map((id) => makeEntry(id, 'costume', '4')),
+    ...inv.characters.slice(0, 10).map((id) => makeEntry(id, 'character', '5'))
   ];
   return res.json({
-    status: 1,
-    error: null,
+    status: 'success',
     loot_box_short_code: shortCode,
     rates: POT_RATES,
-    data: pool
+    data: {
+      items
+    }
   });
 });
 
@@ -1380,6 +1396,7 @@ router.all('/immortal/player/get', async (req, res) => {
   return res.json({ status: 1, data: [] });
 });
 router.all('/immortal/player/getmatch', (_req, res) => res.json({ status: 1, data: null }));
+router.all('/immortal/player/update', (_req, res) => res.json({ status: 1, error: null, message: 'updated' }));
 router.all('/immortal/get', (_req, res) => res.json({ status: 1, data: {} }));
 router.all('/bonus/api/get_bonus_data', (_req, res) => res.json({ status: 1, data: {} }));
 // ---------- MAILBOX (WELCOME GIFT: 5,000 COIN / AMULET / AMETHYST) ----------
@@ -1408,9 +1425,14 @@ function buildMailboxItems(claimedIds = []) {
         { shortCode: 'Amethyst', itemId: 'Amethyst', type: 'currency', amount: 5000 }
       ],
       items: [
-        { shortCode: 'Coin', amount: 5000 },
-        { shortCode: 'Amulet', amount: 5000 },
-        { shortCode: 'Amethyst', amount: 5000 }
+        { shortCode: 'Coin', ItemCode: 'Coin', amount: 5000, Amount: 5000 },
+        { shortCode: 'Amulet', ItemCode: 'Amulet', amount: 5000, Amount: 5000 },
+        { shortCode: 'Amethyst', ItemCode: 'Amethyst', amount: 5000, Amount: 5000 }
+      ],
+      payload: [
+        { ItemCode: 'Coin', Amount: 5000 },
+        { ItemCode: 'Amulet', Amount: 5000 },
+        { ItemCode: 'Amethyst', Amount: 5000 }
       ],
       currencyRewards: {
         Coin: 5000,

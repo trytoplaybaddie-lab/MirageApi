@@ -13,5 +13,6 @@ router.all('/v1/check/serverdetect', (_req, res) => res.json({ status: 1, detect
 router.all('/v1/report', (_req, res) => res.json({ status: 1 }));
 router.all('/v1/add/gachalog', (_req, res) => res.json({ status: 1 }));
 router.all('/v1/add/transaction', (_req, res) => res.json({ status: 1 }));
+router.all('/v1/add/storelog', (_req, res) => res.json({ status: 1 }));
 
 module.exports = router;
