@@ -58,6 +58,7 @@ function classifyCategory(item) {
     case 'bundle': return 'bundles';
     case 'pose': return 'poses';
     case 'effect': return 'effects';
+    case 'emote': return 'emotes';
     case 'ritual': return 'rituals';
     case 'costume': return 'costumes';
     case 'cosmetic':
@@ -107,6 +108,7 @@ function rebuildCacheIfNeeded() {
       bundles: [],
       poses: [],
       effects: [],
+      emotes: [],
       items: [],
       itemCounts: []
     };
@@ -138,6 +140,7 @@ function rebuildCacheIfNeeded() {
     bundles: new Set(),
     poses: new Set(),
     effects: new Set(),
+    emotes: new Set(),
     items: new Set()
   };
 
@@ -170,6 +173,7 @@ function rebuildCacheIfNeeded() {
     bundles: [...seen.bundles],
     poses: [...seen.poses],
     effects: [...seen.effects],
+    emotes: [...seen.emotes],
     items: [...seen.items]
   };
   arrays.itemCounts = arrays.items.map(() => defaultQty);
@@ -189,6 +193,7 @@ function rebuildCacheIfNeeded() {
     bundles: toOwnershipMap(arrays.bundles, 1),
     poses: toOwnershipMap(arrays.poses, 1),
     effects: toOwnershipMap(arrays.effects, 1),
+    emotes: toOwnershipMap(arrays.emotes, 1),
     items: toOwnershipMap(arrays.items, defaultQty)
   };
   _cachedCatalogMtime = stat.mtimeMs;
@@ -215,7 +220,8 @@ function getInventoryAll() {
     cosmeticconsume: [..._cachedArrays.cosmeticconsume],
     bundles: [..._cachedArrays.bundles],
     poses: [..._cachedArrays.poses],
-    effects: [..._cachedArrays.effects]
+    effects: [..._cachedArrays.effects],
+    emotes: [..._cachedArrays.emotes]
   };
 }
 
@@ -246,6 +252,7 @@ function getSummary() {
     bundles: _cachedArrays.bundles.length,
     poses: _cachedArrays.poses.length,
     effects: _cachedArrays.effects.length,
+    emotes: _cachedArrays.emotes.length,
     items: _cachedArrays.items.length
   };
 }
