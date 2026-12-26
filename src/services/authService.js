@@ -391,7 +391,12 @@ async function loginStarter(payload = {}, headers = {}) {
     serverVersion: '1.0.6.0',
     ServerDevVersion: '0.0.0.1',
     IsOnline: true,
-    IsDevOnline: false
+    IsDevOnline: false,
+    AnnouncementVersion: '1.0.0',
+    AnnouncementOnline: 'Welcome to HSHO:Mirage Private Server!',
+    AnnouncementOffline: '',
+    ActivePopUp: true,
+    clientPatch: 0
   };
 
   if (getDBStatus().connected) {
@@ -450,7 +455,12 @@ async function loginStarter(payload = {}, headers = {}) {
         serverVersion: doc.serverVersion || doc.version || '1.0.6.0',
         ServerDevVersion: doc.ServerDevVersion || '0.0.0.1',
         IsOnline: doc.IsOnline ?? true,
-        IsDevOnline: doc.IsDevOnline ?? false
+        IsDevOnline: doc.IsDevOnline ?? false,
+        AnnouncementVersion: doc.AnnouncementVersion || '1.0.0',
+        AnnouncementOnline: doc.AnnouncementOnline !== undefined ? doc.AnnouncementOnline : 'Welcome to HSHO:Mirage Private Server!',
+        AnnouncementOffline: doc.AnnouncementOffline || '',
+        ActivePopUp: doc.ActivePopUp ?? true,
+        clientPatch: doc.clientPatch ?? 0
       };
     }
     if (player) {

@@ -46,7 +46,12 @@ function buildServerInfoDoc(doc) {
       serverVersion: '1.0.6.0',
       ServerDevVersion: '0.0.0.1',
       IsOnline: true,
-      IsDevOnline: false
+      IsDevOnline: false,
+      AnnouncementVersion: '1.0.0',
+      AnnouncementOnline: 'Welcome to HSHO:Mirage Private Server!',
+      AnnouncementOffline: '',
+      ActivePopUp: true,
+      clientPatch: 0
     };
   }
   return {
@@ -54,7 +59,12 @@ function buildServerInfoDoc(doc) {
     serverVersion: doc.serverVersion || doc.version || '1.0.6.0',
     ServerDevVersion: doc.ServerDevVersion || '0.0.0.1',
     IsOnline: doc.IsOnline ?? true,
-    IsDevOnline: doc.IsDevOnline ?? false
+    IsDevOnline: doc.IsDevOnline ?? false,
+    AnnouncementVersion: doc.AnnouncementVersion || '1.0.0',
+    AnnouncementOnline: doc.AnnouncementOnline !== undefined ? doc.AnnouncementOnline : 'Welcome to HSHO:Mirage Private Server!',
+    AnnouncementOffline: doc.AnnouncementOffline || '',
+    ActivePopUp: doc.ActivePopUp ?? true,
+    clientPatch: doc.clientPatch ?? 0
   };
 }
 
@@ -675,7 +685,7 @@ function buildStoreShelves() {
   const inv = inventoryAll.getInventoryAll();
   const nowIso = '2026-01-01T00:00:00+07:00';
 
-  const makeListing = (shortCode, category, currencyType = 1, tags = []) => ({
+  const makeListing = (shortCode, category, currencyType = 1, price = 500, tags = []) => ({
     _id: shortCode,
     title: shortCode,
     description: shortCode,
@@ -686,7 +696,7 @@ function buildStoreShelves() {
     isActive: true,
     itemsInBundle: [{ amount: 1, shortCode }],
     maxQuantityPerUser: null,
-    priceTags: [{ currencyType, price: 0 }],
+    priceTags: [{ currencyType, price }],
     discountPriceTags: [],
     listingPolicy: { type: 1, startAt: nowIso },
     discountPolicy: {},
@@ -707,22 +717,22 @@ function buildStoreShelves() {
   });
 
   const lootboxListings = [
-    makeListing('Default_Gacha', 'gacha', 2, ['Gacha']),
-    makeListing('Bullet_Gacha', 'gacha', 2, ['Gacha'])
+    makeListing('Default_Gacha', 'gacha', 2, 210, ['Gacha']),
+    makeListing('Bullet_Gacha', 'gacha', 2, 210, ['Gacha'])
   ];
   const featuredListings = [
-    ...inv.bundles.slice(0, 12).map((id) => makeListing(id, 'bundle', 1, ['featured'])),
-    ...inv.characters.slice(0, 12).map((id) => makeListing(id, 'character', 1, ['featured']))
+    ...inv.bundles.slice(0, 12).map((id) => makeListing(id, 'bundle', 1, 500, ['featured'])),
+    ...inv.characters.slice(0, 12).map((id) => makeListing(id, 'character', 1, 1000, ['featured']))
   ];
   const directListings = [
-    ...inv.characters.map((id) => makeListing(id, 'character', 1, [id.startsWith('Hunter_') ? 'hunter' : 'survivor'])),
-    ...inv.skins.slice(0, 40).map((id) => makeListing(id, 'skin', 1)),
-    ...inv.perks.slice(0, 40).map((id) => makeListing(id, 'perk', 1)),
-    ...inv.effects.map((id) => makeListing(id, 'effect', 1, ['hunter']))
+    ...inv.characters.map((id) => makeListing(id, 'character', 1, 1000, [id.startsWith('Hunter_') ? 'hunter' : 'survivor'])),
+    ...inv.skins.slice(0, 40).map((id) => makeListing(id, 'skin', 1, 800)),
+    ...inv.perks.slice(0, 40).map((id) => makeListing(id, 'perk', 1, 300)),
+    ...inv.effects.map((id) => makeListing(id, 'effect', 1, 600, ['hunter']))
   ];
-  const amethystListings = inv.skins.slice(0, 30).map((id) => makeListing(id, 'skin', 2, ['amethyst']));
-  const amuletListings = inv.costumes.slice(0, 30).map((id) => makeListing(id, 'costume', 3, ['amulet']));
-  const webinfluListings = inv.heads.slice(0, 20).map((id) => makeListing(id, 'head', 1, ['webinflu']));
+  const amethystListings = inv.skins.slice(0, 30).map((id) => makeListing(id, 'skin', 2, 400, ['amethyst']));
+  const amuletListings = inv.costumes.slice(0, 30).map((id) => makeListing(id, 'costume', 3, 500, ['amulet']));
+  const webinfluListings = inv.heads.slice(0, 20).map((id) => makeListing(id, 'head', 1, 450, ['webinflu']));
 
   _storeShelvesCache = [
     makeShelf('recommend_store', 'Featured Store', 1, featuredListings),
@@ -844,29 +854,119 @@ router.all('/store/productlisting/list/id', (req, res) => {
   });
 });
 
-// Store purchase endpoints (POST /live/store/purchase/init & /live/store/purchase/init/qty)
-// Free purchase in private server: always succeeds and returns order/transaction ID + updated balances.
+// Store purchase endpoints (POST /live/store/purchase/init, /qty, /confirm)
+// Matches the exact { data: { currentCurrency, purchasing, purchasingLog, itemAddResult }, status: 200 } shape
+// expected by the game client's purchase handler.
 async function handleStorePurchase(req, res) {
   const body = req.body && typeof req.body === 'object' ? req.body : {};
   const productListingId = String(body.productListingId || body.productId || body.itemId || 'unknown');
+  const selectedPriceTagIndex = Number(body.selectedPriceTagIndex || 0);
   const qty = Math.min(Math.max(Number(body.qty || body.quantity || 1), 1), 999);
-  const transactionId = `mirage_tx_${Date.now()}`;
-  const balance = await getBalanceForRequest(req);
+  const nowIso = new Date().toISOString();
+  const txId = `mirage_tx_${Date.now()}`;
+
+  // Look up product listing from Mirage's own store shelves
+  const shelves = buildStoreShelves();
+  let listing = null;
+  for (const shelf of shelves) {
+    listing = shelf.productListingOnShelfWithTitle.find((p) => p._id === productListingId || p.shortCode === productListingId);
+    if (listing) break;
+  }
+  const priceTag = (listing && Array.isArray(listing.priceTags) && listing.priceTags[selectedPriceTagIndex]) || { currencyType: 1, price: 0 };
+  const currencyType = Number(priceTag.currencyType || 1);
+  const unitPrice = Number(priceTag.price || 0);
+  const totalPrice = unitPrice * qty;
+  const currencyField = currencyType === 2 ? 'amethyst' : (currencyType === 3 ? 'amulet' : 'coin');
+
+  let playerDoc = null;
+  if (getDBStatus().connected) {
+    const resolved = await resolvePlayerByToken(req);
+    if (resolved.player) {
+      playerDoc = resolved.player;
+      const currentBal = Number(playerDoc[currencyField] ?? 5000);
+      const nextBal = Math.max(currentBal - totalPrice, 0);
+      const incFields = {};
+      if (productListingId === 'Default_Gacha') incFields['inventory.lootBoxAmount'] = qty;
+      if (productListingId === 'Bullet_Gacha') incFields['inventory.bulletAmount'] = qty;
+
+      const updateOps = { $set: { [currencyField]: nextBal, lastOnline: new Date() } };
+      if (Object.keys(incFields).length > 0) updateOps.$inc = incFields;
+
+      playerDoc = await Player.findOneAndUpdate(
+        { steamId: playerDoc.steamId },
+        updateOps,
+        { new: true }
+      ).lean();
+    }
+  }
+
+  const currentCurrency = {
+    coin: playerDoc ? (playerDoc.coin ?? 5000) : 5000,
+    amethyst: playerDoc ? (playerDoc.amethyst ?? 5000) : 5000,
+    amulet: playerDoc ? (playerDoc.amulet ?? 5000) : 5000
+  };
+  const userId = playerDoc ? (playerDoc.playerId || playerDoc.steamId) : 'guest';
+  const displayName = playerDoc ? (playerDoc.displayName || playerDoc.username || userId) : 'Player';
+  const itemsInBundle = [{ amount: qty, shortCode: productListingId }];
 
   return res.status(200).json({
-    status: true,
-    error: null,
-    message: 'Purchase successful (free).',
-    ...balance,
+    status: 200,
+    mime: 'application/json',
     data: {
-      transactionId,
-      orderId: transactionId,
-      status: 'completed',
-      productListingId,
-      qty,
-      itemsInBundle: [{ amount: qty, shortCode: productListingId }],
-      pricePaid: 0,
-      ...balance
+      currentCurrency,
+      purchasing: {
+        _id: txId,
+        orderId: txId,
+        userId,
+        displayName,
+        type_currency: currencyField,
+        balance: currentCurrency[currencyField],
+        status: 1,
+        purchasingToken: '',
+        productListingId,
+        redeemCode: null,
+        purchasedBundleInfos: {
+          title: listing ? listing.title : productListingId,
+          descript: listing ? listing.description : productListingId,
+          shortCode: productListingId,
+          itemsInBundle,
+          currency_type: currencyType,
+          price: totalPrice,
+          quantity: qty
+        },
+        selectedPriceTagIndex,
+        platformSpecificInfo: { country: 'TH', currency: 'THB' },
+        isDiscount: false,
+        remark: 'from finalize purchasing',
+        updatedAt: nowIso,
+        createdAt: nowIso,
+        completedAt: nowIso
+      },
+      purchasingLog: {
+        _id: txId,
+        userId,
+        status: 1,
+        purchasingId: txId,
+        purchasingToken: txId,
+        productListingId,
+        remark: 'from finalize purchasing',
+        compensationInfo: {},
+        logRefs: {
+          itemAdd: [
+            {
+              playerId: userId,
+              itemChanges: { [productListingId]: qty },
+              remark: 'from purchasing',
+              timeStamp: nowIso,
+              _id: txId
+            }
+          ]
+        },
+        createdAt: nowIso
+      },
+      itemAddResult: {
+        [productListingId]: qty
+      }
     }
   });
 }
@@ -985,24 +1085,53 @@ router.all('/player/getban', async (req, res) => {
   return res.json({ status: 1, error: null, data: fallbackBan });
 });
 
-// Greedy Pot / Lootbox Go stats (fixed HTTP 404 from api-requests.log)
-router.all(['/lootboxgo/api/stat', '/lootboxgo/api/get', '/lootboxgo/api/list'], (req, res) => {
-  const shortCode = (req.query && req.query.loot_box_short_code) || 'Default_Gacha';
+// ---------- GREEDY POT: PITY (GUARANTEE), POINTS/PROGRESS, & DROP-RATE PERCENTAGES ----------
+const POT_MAX_PITY = 50;
+const POT_MAX_POINTS = 100;
+const POT_RATES = {
+  common: 60,     // rarity 1
+  uncommon: 22,   // rarity 2
+  rare: 10,       // rarity 3
+  epic: 5,        // rarity 4
+  legendary: 3    // rarity 5
+};
+
+function rollRarityByPercent() {
+  const r = Math.random() * 100;
+  if (r < POT_RATES.common) return '1';
+  if (r < POT_RATES.common + POT_RATES.uncommon) return '2';
+  if (r < POT_RATES.common + POT_RATES.uncommon + POT_RATES.rare) return '3';
+  if (r < POT_RATES.common + POT_RATES.uncommon + POT_RATES.rare + POT_RATES.epic) return '4';
+  return '5';
+}
+
+router.all(['/lootboxgo/api/stat', '/lootboxgo/api/get', '/lootboxgo/api/list'], async (req, res) => {
+  const shortCode = String((req.query && req.query.loot_box_short_code) || 'Default_Gacha');
+  let stat = { totalOpen: 0, pity: 0, points: 0 };
+  if (getDBStatus().connected) {
+    const resolved = await resolvePlayerByToken(req);
+    if (resolved.player && resolved.player.gachaState && resolved.player.gachaState[shortCode]) {
+      const s = resolved.player.gachaState[shortCode];
+      stat = {
+        totalOpen: Number(s.totalOpen || 0),
+        pity: Number(s.pity || 0),
+        points: Number(s.points || 0)
+      };
+    }
+  }
   return res.json({
     status: 1,
     error: null,
     loot_box_short_code: shortCode,
     data: {
       loot_box_short_code: shortCode,
-      total_open: 0,
-      pity: 0,
-      max_pity: 100,
-      rates: {
-        common: 60,
-        rare: 25,
-        epic: 10,
-        legendary: 5
-      }
+      total_open: stat.totalOpen,
+      pity: stat.pity,
+      max_pity: POT_MAX_PITY,
+      guarantee_remaining: Math.max(POT_MAX_PITY - stat.pity, 0),
+      points: stat.points,
+      max_points: POT_MAX_POINTS,
+      rates: POT_RATES
     }
   });
 });
@@ -1010,21 +1139,25 @@ router.all(['/lootboxgo/api/stat', '/lootboxgo/api/get', '/lootboxgo/api/list'],
 // GET /live/lootboxgo/api/items?loot_box_short_code=Default_Gacha|Bullet_Gacha
 router.get('/lootboxgo/api/items', (req, res) => {
   const shortCode = String((req.query && req.query.loot_box_short_code) || 'Default_Gacha');
-  const pool = inventoryService.loadCatalog();
-  const sample = pool
-    .filter((i) => i.category === 'skin' || i.category === 'costume' || i.category === 'head' || i.category === 'back')
-    .slice(0, 100)
-    .map((i) => ({ id: i.itemId, shortCode: i.itemId, category: i.category, rate: 1 }));
+  const inv = inventoryAll.getInventoryAll();
+  const pool = [
+    ...inv.skins.slice(0, 40).map((id) => ({ id, shortCode: id, category: 'skin', rarity: '3', rate: POT_RATES.rare })),
+    ...inv.costumes.slice(0, 25).map((id) => ({ id, shortCode: id, category: 'costume', rarity: '4', rate: POT_RATES.epic })),
+    ...inv.heads.slice(0, 20).map((id) => ({ id, shortCode: id, category: 'head', rarity: '1', rate: POT_RATES.common })),
+    ...inv.backs.slice(0, 15).map((id) => ({ id, shortCode: id, category: 'back', rarity: '2', rate: POT_RATES.uncommon })),
+    ...inv.characters.slice(0, 10).map((id) => ({ id, shortCode: id, category: 'character', rarity: '5', rate: POT_RATES.legendary }))
+  ];
   return res.json({
     status: 1,
     error: null,
     loot_box_short_code: shortCode,
-    data: sample
+    rates: POT_RATES,
+    data: pool
   });
 });
 
-// POST /live/lootboxgo/api/open (exact response structure expected by Greedy Pot UI, using Mirage's own inventory)
-router.post('/lootboxgo/api/open', (req, res) => {
+// POST /live/lootboxgo/api/open (pity guarantee + points accumulation + weighted drop rates)
+router.post('/lootboxgo/api/open', async (req, res) => {
   const shortCode = String((req.body && req.body.loot_box_short_code) || 'Default_Gacha');
   const amount = Math.min(Math.max(Number((req.body && (req.body.amount || req.body.count)) || 1), 1), 100);
   const inv = inventoryAll.getInventoryAll();
@@ -1036,10 +1169,39 @@ router.post('/lootboxgo/api/open', (req, res) => {
     ...inv.characters.map((id) => ({ id, type: 'character' }))
   ];
 
+  let prevPity = 0;
+  let prevTotal = 0;
+  let prevPoints = 0;
+  let playerDoc = null;
+  if (getDBStatus().connected) {
+    const resolved = await resolvePlayerByToken(req);
+    if (resolved.player) {
+      playerDoc = resolved.player;
+      const cur = (playerDoc.gachaState && playerDoc.gachaState[shortCode]) || {};
+      prevPity = Number(cur.pity || 0);
+      prevTotal = Number(cur.totalOpen || 0);
+      prevPoints = Number(cur.points || 0);
+    }
+  }
+
+  let pity = prevPity;
+  let totalOpen = prevTotal;
+  let points = prevPoints;
   const lootdrops = [];
   for (let i = 0; i < amount && pool.length > 0; i++) {
+    pity += 1;
+    totalOpen += 1;
+    points += 1;
+
+    let rarity = rollRarityByPercent();
+    if (pity >= POT_MAX_PITY) {
+      rarity = '5'; // Guaranteed Legendary!
+      pity = 0;
+    } else if (rarity === '5') {
+      pity = 0;
+    }
+
     const picked = pool[Math.floor(Math.random() * pool.length)];
-    const rarity = String((Math.floor(Math.random() * 5)) + 1);
     lootdrops.push({
       short_code: picked.id,
       name: picked.id,
@@ -1056,11 +1218,30 @@ router.post('/lootboxgo/api/open', (req, res) => {
     });
   }
 
+  if (playerDoc) {
+    await Player.updateOne(
+      { steamId: playerDoc.steamId },
+      {
+        $set: {
+          [`gachaState.${shortCode}`]: { totalOpen, pity, points },
+          lastOnline: new Date()
+        }
+      }
+    ).catch(() => {});
+  }
+
   return res.status(200).json({
     status: 'success',
     data: {
       loot_box_type_str: shortCode,
       loot_box_amount: amount,
+      pity,
+      max_pity: POT_MAX_PITY,
+      guarantee_remaining: Math.max(POT_MAX_PITY - pity, 0),
+      points,
+      max_points: POT_MAX_POINTS,
+      total_open: totalOpen,
+      rates: POT_RATES,
       lootdrops
     }
   });
@@ -1078,9 +1259,18 @@ router.all('/gacha/roll', (req, res) => {
   return res.json({ status: 1, cost: 0, data: rewards });
 });
 
-router.all('/treasure/api/progress/get', (_req, res) => {
+router.all('/treasure/api/progress/get', async (req, res) => {
   const pots = readStaticJson('pots/pots.json', []);
-  return res.json({ status: 1, data: { progress: 0, pots } });
+  let progress = 0;
+  if (getDBStatus().connected) {
+    const resolved = await resolvePlayerByToken(req);
+    const gs = resolved.player && resolved.player.gachaState;
+    if (gs && typeof gs === 'object') {
+      progress = Number((gs.Default_Gacha && gs.Default_Gacha.points) || 0) +
+        Number((gs.Bullet_Gacha && gs.Bullet_Gacha.points) || 0);
+    }
+  }
+  return res.json({ status: 1, data: { progress, maxProgress: POT_MAX_POINTS, pots } });
 });
 
 // ---------- MATCHMAKING (4v1 & 4v4) ----------
@@ -1244,7 +1434,7 @@ router.all('/mailbox/get', async (req, res) => {
     }
   }
   const mails = buildMailboxItems(claimedIds);
-  return res.json({ status: 1, error: null, data: mails, mails });
+  return res.json({ status: 1, error: null, data: mails, mails, mailList: mails, messages: mails });
 });
 
 async function handleMailboxClaim(req, res) {
