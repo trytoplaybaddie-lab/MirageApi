@@ -20,6 +20,57 @@ function getSessionTTLMs() {
   return safeHours * 60 * 60 * 1000;
 }
 
+const _steamNameCache = new Map();
+
+async function fetchSteamPersonaName(steamId) {
+  if (!steamId || !/^7656119\d{10}$/.test(steamId)) return null;
+  const cached = _steamNameCache.get(steamId);
+  if (cached && Date.now() - cached.ts < 30 * 60 * 1000) {
+    return cached.name;
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3500);
+  try {
+    const apiKey = process.env.STEAM_API_KEY;
+    if (apiKey) {
+      const res = await fetch(
+        `https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v2/?key=${encodeURIComponent(apiKey)}&steamids=${encodeURIComponent(steamId)}`,
+        { signal: controller.signal }
+      );
+      if (res.ok) {
+        const json = await res.json();
+        const persona = json?.response?.players?.[0]?.personaname;
+        if (persona && String(persona).trim()) {
+          const name = String(persona).trim();
+          _steamNameCache.set(steamId, { name, ts: Date.now() });
+          return name;
+        }
+      }
+    }
+
+    const xmlRes = await fetch(`https://steamcommunity.com/profiles/${encodeURIComponent(steamId)}/?xml=1`, {
+      signal: controller.signal,
+      headers: { 'User-Agent': 'MirageApi/1.0' }
+    });
+    if (xmlRes.ok) {
+      const xml = await xmlRes.text();
+      const cdataMatch = xml.match(/<steamID><!\[CDATA\[([\s\S]*?)\]\]><\/steamID>/i);
+      const plainMatch = xml.match(/<steamID>([^<]+)<\/steamID>/i);
+      const name = (cdataMatch ? cdataMatch[1] : (plainMatch ? plainMatch[1] : '')).trim();
+      if (name) {
+        _steamNameCache.set(steamId, { name, ts: Date.now() });
+        return name;
+      }
+    }
+  } catch {
+    // Never block login if Steam profile lookup times out
+  } finally {
+    clearTimeout(timer);
+  }
+  return null;
+}
+
 function findKeyCaseInsensitive(obj, targetKeys) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
   const entries = Object.entries(obj);
@@ -301,7 +352,8 @@ async function loginStarter(payload = {}, headers = {}) {
   }
 
   const rawName = findKeyCaseInsensitive(payload, ['username', 'displayName', 'name', 'steamName']);
-  const cleanUsername = rawName || cleanSteamId;
+  const steamPersonaName = await fetchSteamPersonaName(cleanSteamId);
+  const cleanUsername = rawName || steamPersonaName || cleanSteamId;
   const sessionToken = crypto.randomBytes(32).toString('hex');
   const now = new Date();
   const sessionExpiresAt = new Date(now.getTime() + getSessionTTLMs());
@@ -353,12 +405,13 @@ async function loginStarter(payload = {}, headers = {}) {
             session_token: sessionToken,
             sessionExpiresAt,
             username: cleanUsername,
+            ...(steamPersonaName ? { displayName: steamPersonaName } : {}),
             isOnline: true,
             lastOnline: now
           },
           $setOnInsert: {
             playerId: cleanSteamId,
-            displayName: cleanUsername,
+            ...(steamPersonaName ? {} : { displayName: cleanUsername }),
             profile: {
               profileType: 1,
               display: 'Profile_Default',
@@ -400,7 +453,20 @@ async function loginStarter(payload = {}, headers = {}) {
         IsDevOnline: doc.IsDevOnline ?? false
       };
     }
-    if (player) playerData = player;
+    if (player) {
+      playerData = player;
+      if (steamPersonaName && (!player.profile || player.profile.displayName !== steamPersonaName)) {
+        Player.updateOne(
+          { steamId: cleanSteamId },
+          { $set: { 'profile.displayName': steamPersonaName } }
+        ).catch(() => {});
+        playerData = {
+          ...player,
+          displayName: steamPersonaName,
+          profile: { ...(player.profile || {}), displayName: steamPersonaName }
+        };
+      }
+    }
   }
 
   const profileObj = {

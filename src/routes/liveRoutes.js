@@ -807,6 +807,73 @@ router.all('/store/buy', (req, res) => {
   });
 });
 
+// Lookup a single product listing by ID (used by Greedy Pot & Store purchase confirmation)
+router.all('/store/productlisting/list/id', (req, res) => {
+  const id = String((req.body && (req.body._id || req.body.id || req.body.productListingId)) || '');
+  const shelves = buildStoreShelves();
+  let found = null;
+  for (const shelf of shelves) {
+    found = shelf.productListingOnShelfWithTitle.find((p) => p._id === id || p.shortCode === id);
+    if (found) break;
+  }
+  if (!found && id) {
+    const nowIso = '2026-01-01T00:00:00+07:00';
+    found = {
+      _id: id,
+      title: id,
+      description: id,
+      shortCode: id,
+      steamProductId: '',
+      imageURL: '',
+      tags: ['item'],
+      isActive: true,
+      itemsInBundle: [{ amount: 1, shortCode: id }],
+      maxQuantityPerUser: null,
+      priceTags: [{ currencyType: 1, price: 0 }],
+      discountPriceTags: [],
+      listingPolicy: { type: 1, startAt: nowIso },
+      discountPolicy: {},
+      createdAt: nowIso,
+      updatedAt: nowIso
+    };
+  }
+  return res.json({
+    status: true,
+    error: null,
+    data: found ? { productListing: found, ...found } : null
+  });
+});
+
+// Store purchase endpoints (POST /live/store/purchase/init & /live/store/purchase/init/qty)
+// Free purchase in private server: always succeeds and returns order/transaction ID + updated balances.
+async function handleStorePurchase(req, res) {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const productListingId = String(body.productListingId || body.productId || body.itemId || 'unknown');
+  const qty = Math.min(Math.max(Number(body.qty || body.quantity || 1), 1), 999);
+  const transactionId = `mirage_tx_${Date.now()}`;
+  const balance = await getBalanceForRequest(req);
+
+  return res.status(200).json({
+    status: true,
+    error: null,
+    message: 'Purchase successful (free).',
+    ...balance,
+    data: {
+      transactionId,
+      orderId: transactionId,
+      status: 'completed',
+      productListingId,
+      qty,
+      itemsInBundle: [{ amount: qty, shortCode: productListingId }],
+      pricePaid: 0,
+      ...balance
+    }
+  });
+}
+router.all('/store/purchase/init', handleStorePurchase);
+router.all('/store/purchase/init/qty', handleStorePurchase);
+router.all('/store/purchase/confirm', handleStorePurchase);
+
 // ---------- WIDGET / STORE BANNER / WEB INFLUENCER ----------
 
 router.all('/lootboxgo/api/banner', (req, res) => {
