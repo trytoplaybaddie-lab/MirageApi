@@ -7,6 +7,7 @@ const { getDBStatus } = require('../config/db');
 const authService = require('../services/authService');
 const inventoryService = require('../services/inventoryService');
 const matchmakingService = require('../services/matchmakingService');
+const liveExtendedRoutes = require('./liveExtendedRoutes');
 const { resolvePlayerByToken } = require('../middleware/authMiddleware');
 
 const router = express.Router();
@@ -511,6 +512,9 @@ router.all('/player/perks/get', (_req, res) => {
   const perks = readStaticJson('exprk/perks.json', []);
   return res.json({ status: 1, count: perks.length, perks, data: perks });
 });
+
+// Extended HSHO subsystem routes (events, quests, battlepass, greedy pot, party, lobby, 4v4, ranked, friends, config, etc.)
+router.use(liveExtendedRoutes);
 
 // Log any remaining unknown /live routes so we can add exact handlers if needed
 router.use((req, res) => {

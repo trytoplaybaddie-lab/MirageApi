@@ -2,7 +2,12 @@ const { sendError } = require('../utils/response');
 
 function requestLogger(req, _res, next) {
   if (process.env.LOG_REQUESTS !== 'false') {
-    console.log(`[${new Date().toISOString()}] ${req.method} ${req.originalUrl}`);
+    const bodyKeys =
+      req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+        ? Object.keys(req.body)
+        : [];
+    const keyHint = bodyKeys.length > 0 ? ` | keys=[${bodyKeys.join(',')}]` : '';
+    console.log(`[${new Date().toISOString()}] ${req.method} ${req.originalUrl}${keyHint}`);
   }
   next();
 }
