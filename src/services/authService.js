@@ -1,8 +1,27 @@
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const Player = require('../models/Player');
 const ServerInfo = require('../models/ServerInfo');
 const { getDBStatus } = require('../config/db');
 const { isFreeAllEnabled, loadCatalog } = require('./inventoryService');
+
+const DEFAULT_SKINS_PATH = path.join(__dirname, '..', '..', 'data', 'static', 'inventory', 'default-skins.json');
+let _cachedDefaultSkins = null;
+
+function loadDefaultSkins() {
+  if (_cachedDefaultSkins) return _cachedDefaultSkins;
+  try {
+    if (fs.existsSync(DEFAULT_SKINS_PATH)) {
+      _cachedDefaultSkins = JSON.parse(fs.readFileSync(DEFAULT_SKINS_PATH, 'utf8'));
+      return _cachedDefaultSkins;
+    }
+  } catch (err) {
+    console.warn('[Auth] Could not load default-skins.json:', err.message);
+  }
+  _cachedDefaultSkins = {};
+  return _cachedDefaultSkins;
+}
 
 function getSessionTTLMs() {
   const hours = Number.parseFloat(process.env.SESSION_TTL_HOURS || '24');
@@ -66,20 +85,21 @@ function extractSteamId(payload = {}, headers = {}) {
   return null;
 }
 
-function buildOwnershipMap(items, qty = 1) {
-  const map = {};
-  for (const id of items) {
-    map[id] = qty;
-  }
-  return map;
-}
-
-function buildInventoryMapsFromCatalog() {
+/**
+ * Builds the full unlocked inventory state using string arrays per category
+ * (exact format expected by the game client's Inventory & RefreshInventory* handlers).
+ * Uses ONLY Mirage's own catalog.json and default-skins.json extracted from Mirage storage.
+ */
+function buildInventoryArraysFromCatalog() {
   const catalog = loadCatalog();
+  const defaultSkins = loadDefaultSkins();
   const defaultQty = Number.parseInt(process.env.FREE_CONSUMABLE_QUANTITY || '999', 10) || 999;
 
-  const grouped = {
+  const state = {
+    devAccount: false,
     characters: [],
+    items: [],
+    itemCounts: [],
     skins: [],
     perks: [],
     profiles: [],
@@ -91,65 +111,68 @@ function buildInventoryMapsFromCatalog() {
     cosmeticconsume: [],
     bundles: [],
     poses: [],
-    effects: [],
-    items: []
+    effects: []
   };
 
   for (const item of catalog) {
     const id = item.itemId;
     switch (item.category) {
-      case 'character': grouped.characters.push(id); break;
-      case 'skin': grouped.skins.push(id); break;
+      case 'character': state.characters.push(id); break;
+      case 'skin': state.skins.push(id); break;
       case 'perk_active':
-      case 'perk_passive': grouped.perks.push(id); break;
-      case 'profile': grouped.profiles.push(id); break;
-      case 'sticker': grouped.stickers.push(id); break;
-      case 'head': grouped.heads.push(id); break;
-      case 'back': grouped.backs.push(id); break;
-      case 'costume': grouped.costumes.push(id); break;
-      case 'ritual': grouped.rituals.push(id); break;
-      case 'cosmetic': grouped.cosmeticconsume.push(id); break;
-      case 'bundle': grouped.bundles.push(id); break;
-      case 'pose': grouped.poses.push(id); break;
-      case 'effect': grouped.effects.push(id); break;
+      case 'perk_passive': state.perks.push(id); break;
+      case 'profile': state.profiles.push(id); break;
+      case 'sticker': state.stickers.push(id); break;
+      case 'head': state.heads.push(id); break;
+      case 'back': state.backs.push(id); break;
+      case 'costume': state.costumes.push(id); break;
+      case 'ritual': state.rituals.push(id); break;
+      case 'cosmetic': state.cosmeticconsume.push(id); break;
+      case 'bundle': state.bundles.push(id); break;
+      case 'pose': state.poses.push(id); break;
+      case 'effect': state.effects.push(id); break;
       case 'consumable':
       case 'offering':
       case 'talisman':
       case 'curserelic':
-        grouped.items.push(id);
+        state.items.push(id);
+        state.itemCounts.push(defaultQty);
         break;
       default:
         break;
     }
   }
 
-  return {
-    characters: buildOwnershipMap(grouped.characters, 1),
-    skins: buildOwnershipMap(grouped.skins, 1),
-    perks: buildOwnershipMap(grouped.perks, 1),
-    profiles: buildOwnershipMap(grouped.profiles, 1),
-    stickers: buildOwnershipMap(grouped.stickers, 1),
-    heads: buildOwnershipMap(grouped.heads, 1),
-    backs: buildOwnershipMap(grouped.backs, 1),
-    costumes: buildOwnershipMap(grouped.costumes, 1),
-    rituals: buildOwnershipMap(grouped.rituals, defaultQty),
-    cosmeticconsume: buildOwnershipMap(grouped.cosmeticconsume, 1),
-    bundles: buildOwnershipMap(grouped.bundles, 1),
-    poses: buildOwnershipMap(grouped.poses, 1),
-    effects: buildOwnershipMap(grouped.effects, 1),
-    items: buildOwnershipMap(grouped.items, defaultQty)
-  };
+  // Guarantee every character's default skin exists in inventory.skins
+  const skinSet = new Set(state.skins);
+  for (const skinId of Object.values(defaultSkins)) {
+    if (skinId && !skinSet.has(skinId)) {
+      skinSet.add(skinId);
+      state.skins.push(skinId);
+    }
+  }
+
+  // Guarantee default profile exists
+  if (!state.profiles.includes('Profile_Default')) {
+    state.profiles.unshift('Profile_Default');
+  }
+
+  return state;
 }
 
 function buildDefaultCharacterSlot() {
+  const defaultSkins = loadDefaultSkins();
+  const hunterChar = 'Hunter_Belle';
+  const survivorChar = 'Survivor_Tim';
+
   return {
     hunterSlot: [
       {
         level_data: { level: 0, currenctExp: 0, totalExp: 0, nextLevelExp: 0 },
-        character: 'Hunter_Belle',
+        character: hunterChar,
         perkPassive: ['None', 'None', 'None'],
         cosmetic_hat: 'None',
-        cosmetic_cloth: 'None',
+        cosmetic_cloth: defaultSkins[hunterChar] || 'Skin_Belle_D_Default',
         cosmetic_back: 'None',
         cosmetic_acc1: 'None',
         cosmetic_acc2: 'None',
@@ -158,17 +181,16 @@ function buildDefaultCharacterSlot() {
         ritual_ghost: 'None',
         cosmetic_pose: { victory: 'None', defeat: 'None' },
         cosmetic_effect: { spawn: 'None', kill: 'None' },
-        skin: 'Skin_Belle_D_Default',
         emote: ['None', 'None', 'None', 'None']
       }
     ],
     survivorSlot: [
       {
         level_data: { level: 0, currenctExp: 0, totalExp: 0, nextLevelExp: 0 },
-        character: 'Survivor_Tim',
+        character: survivorChar,
         perkPassive: ['None', 'None', 'None'],
         cosmetic_hat: 'None',
-        cosmetic_cloth: 'None',
+        cosmetic_cloth: defaultSkins[survivorChar] || 'Skin_Tim_D_Default',
         cosmetic_back: 'None',
         cosmetic_acc1: 'None',
         cosmetic_acc2: 'None',
@@ -177,13 +199,29 @@ function buildDefaultCharacterSlot() {
         ritual_ghost: 'None',
         cosmetic_pose: { victory: 'None', defeat: 'None' },
         cosmetic_effect: { spawn: 'None', kill: 'None' },
-        skin: 'Skin_Tim_D_Default',
         emote: ['None', 'None', 'None', 'None']
       }
     ],
-    characterhunteritem: 'Hunter_Belle',
-    characteritem: 'Survivor_Tim'
+    characterhunteritem: hunterChar,
+    characteritem: survivorChar
   };
+}
+
+function ensureDefaultSkinsOnSlots(slots = {}) {
+  const defaultSkins = loadDefaultSkins();
+  const normalized = { ...slots };
+  for (const key of ['hunterSlot', 'survivorSlot']) {
+    if (!Array.isArray(normalized[key])) continue;
+    normalized[key] = normalized[key].map((slot) => {
+      if (!slot || typeof slot !== 'object') return slot;
+      const defaultSkin = defaultSkins[slot.character];
+      if (defaultSkin && (!slot.cosmetic_cloth || slot.cosmetic_cloth === 'None')) {
+        return { ...slot, cosmetic_cloth: defaultSkin };
+      }
+      return slot;
+    });
+  }
+  return normalized;
 }
 
 const DEFAULT_IMMORTAL_DATA = [
@@ -203,9 +241,9 @@ const DEFAULT_IMMORTAL_DATA = [
 
 /**
  * Original Mirage API authentication service.
- * Returns the exact `{ status: 1, data: { player: { ... } } }` envelope
- * with map-based inventory ownership (`{ itemId: qty }`) and proper profile shape
- * (`{ profileType, display, displayName, updatedAt }`).
+ * Returns `{ status: 1, IsOnline, correctversion, serverInfo, data: { player, serverInfo, ... } }`
+ * with string-array inventory, `cosmetic_cloth` default skins from Mirage storage,
+ * and `profile.display` matching the game client.
  */
 async function loginStarter(payload = {}, headers = {}) {
   const keys = payload && typeof payload === 'object' ? Object.keys(payload) : [];
@@ -223,7 +261,7 @@ async function loginStarter(payload = {}, headers = {}) {
   const sessionExpiresAt = new Date(now.getTime() + getSessionTTLMs());
   const freeAll = isFreeAllEnabled();
 
-  const inventoryMaps = buildInventoryMapsFromCatalog();
+  const inventoryState = buildInventoryArraysFromCatalog();
   const defaultSlots = buildDefaultCharacterSlot();
 
   let playerData = {
@@ -262,49 +300,49 @@ async function loginStarter(payload = {}, headers = {}) {
     const [doc, player] = await Promise.all([
       ServerInfo.findOne().lean().catch(() => null),
       Player.findOneAndUpdate(
-      { steamId: cleanSteamId },
-      {
-        $set: {
-          steamId: cleanSteamId,
-          session_token: sessionToken,
-          sessionExpiresAt,
-          username: cleanUsername,
-          isOnline: true,
-          lastOnline: now
-        },
-        $setOnInsert: {
-          playerId: cleanSteamId,
-          displayName: cleanUsername,
-          profile: {
-            profileType: 1,
-            display: 'Profile_Default',
+        { steamId: cleanSteamId },
+        {
+          $set: {
+            steamId: cleanSteamId,
+            session_token: sessionToken,
+            sessionExpiresAt,
+            username: cleanUsername,
+            isOnline: true,
+            lastOnline: now
+          },
+          $setOnInsert: {
+            playerId: cleanSteamId,
             displayName: cleanUsername,
-            updatedAt: now.toISOString()
-          },
-          coin: 5000,
-          amethyst: 5000,
-          amulet: 5000,
-          characterSlot: defaultSlots,
-          role: 'hunter',
-          banStatus: {
-            isBanned: false,
-            reason: '',
-            until: null,
-            penaltyLevel: 0,
-            warnings: 0,
-            history: [],
-            updatedAt: null,
-            updatedBy: ''
-          },
-          playerRecord: { survivor: {}, hunter: {} },
-          stickerSlot: { survivor: [], hunter: [] },
-          inventory: freeAll ? inventoryMaps : {},
-          immortalData: DEFAULT_IMMORTAL_DATA,
-          auth: [{ authType: 'STEAM', extId: cleanSteamId, authAt: now.toISOString() }]
-        }
-      },
-      { new: true, upsert: true }
-    ).lean()
+            profile: {
+              profileType: 1,
+              display: 'Profile_Default',
+              displayName: cleanUsername,
+              updatedAt: now.toISOString()
+            },
+            coin: 5000,
+            amethyst: 5000,
+            amulet: 5000,
+            characterSlot: defaultSlots,
+            role: 'hunter',
+            banStatus: {
+              isBanned: false,
+              reason: '',
+              until: null,
+              penaltyLevel: 0,
+              warnings: 0,
+              history: [],
+              updatedAt: null,
+              updatedBy: ''
+            },
+            playerRecord: { survivor: {}, hunter: {} },
+            stickerSlot: { survivor: [], hunter: [] },
+            inventory: freeAll ? inventoryState : {},
+            immortalData: DEFAULT_IMMORTAL_DATA,
+            auth: [{ authType: 'STEAM', extId: cleanSteamId, authAt: now.toISOString() }]
+          }
+        },
+        { new: true, upsert: true }
+      ).lean()
     ]);
 
     if (doc) {
@@ -326,12 +364,13 @@ async function loginStarter(payload = {}, headers = {}) {
     updatedAt: (playerData.profile && playerData.profile.updatedAt) || now.toISOString()
   };
 
-  const savedSlots =
+  const baseSlots =
     playerData.characterSlot &&
     typeof playerData.characterSlot === 'object' &&
     (playerData.characterSlot.characterhunteritem || playerData.characterSlot.characteritem)
       ? playerData.characterSlot
       : defaultSlots;
+  const savedSlots = ensureDefaultSkinsOnSlots(baseSlots);
 
   const responsePlayer = {
     auth: [{ authType: 'STEAM', extId: cleanSteamId, authAt: now.toISOString() }],
@@ -347,7 +386,7 @@ async function loginStarter(payload = {}, headers = {}) {
     banStatus: playerData.banStatus || { isBanned: false, reason: '', until: null, penaltyLevel: 0 },
     playerRecord: playerData.playerRecord || { survivor: {}, hunter: {} },
     stickerSlot: playerData.stickerSlot || { survivor: [], hunter: [] },
-    inventory: freeAll ? inventoryMaps : (playerData.inventory || {}),
+    inventory: freeAll ? inventoryState : (playerData.inventory || inventoryState),
     immortalData: playerData.immortalData || DEFAULT_IMMORTAL_DATA,
     isOnline: true,
     lastOnline: now.toISOString()
@@ -376,4 +415,9 @@ async function loginStarter(payload = {}, headers = {}) {
   };
 }
 
-module.exports = { loginStarter, extractSteamId, buildInventoryMapsFromCatalog };
+module.exports = {
+  loginStarter,
+  extractSteamId,
+  loadDefaultSkins,
+  buildInventoryArraysFromCatalog
+};

@@ -131,63 +131,31 @@ function buildCompactInventoryByCategory() {
   };
 }
 
-// Original Mirage API inventory/getAll returning string arrays per category
+// Original Mirage API inventory/getAll returning string arrays per category + MongoDB currencies
 // (matching HSURGameInstance::RefreshInventoryCharacters -> GetStringArrayField)
-router.all('/player/inventory/getAll', async (_req, res) => {
-  const catalog = inventoryService.loadCatalog();
-  const defaultQty = Number.parseInt(process.env.FREE_CONSUMABLE_QUANTITY || '999', 10) || 999;
+router.all('/player/inventory/getAll', async (req, res) => {
+  const state = authService.buildInventoryArraysFromCatalog();
+  let coin = 5000;
+  let amethyst = 5000;
+  let amulet = 5000;
 
-  const state = {
-    devAccount: false,
-    characters: [],
-    items: [],
-    itemCounts: [],
-    skins: [],
-    perks: [],
-    profiles: [],
-    stickers: [],
-    heads: [],
-    backs: [],
-    costumes: [],
-    rituals: [],
-    cosmeticconsume: [],
-    bundles: [],
-    poses: [],
-    effects: []
-  };
-
-  for (const item of catalog) {
-    const id = item.itemId;
-    switch (item.category) {
-      case 'character': state.characters.push(id); break;
-      case 'skin': state.skins.push(id); break;
-      case 'perk_active':
-      case 'perk_passive': state.perks.push(id); break;
-      case 'profile': state.profiles.push(id); break;
-      case 'sticker': state.stickers.push(id); break;
-      case 'head': state.heads.push(id); break;
-      case 'back': state.backs.push(id); break;
-      case 'costume': state.costumes.push(id); break;
-      case 'ritual': state.rituals.push(id); break;
-      case 'cosmetic': state.cosmeticconsume.push(id); break;
-      case 'bundle': state.bundles.push(id); break;
-      case 'pose': state.poses.push(id); break;
-      case 'effect': state.effects.push(id); break;
-      case 'consumable':
-      case 'offering':
-      case 'talisman':
-      case 'curserelic':
-        state.items.push(id);
-        state.itemCounts.push(defaultQty);
-        break;
-      default:
-        break;
+  if (getDBStatus().connected) {
+    const resolved = await resolvePlayerByToken(req);
+    if (resolved.player) {
+      coin = resolved.player.coin ?? 5000;
+      amethyst = resolved.player.amethyst ?? 5000;
+      amulet = resolved.player.amulet ?? 5000;
     }
   }
 
   return res.status(200).json({
     status: 1,
-    data: state
+    data: {
+      ...state,
+      coin,
+      amethyst,
+      amulet
+    }
   });
 });
 
