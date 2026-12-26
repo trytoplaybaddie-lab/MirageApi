@@ -131,113 +131,63 @@ function buildCompactInventoryByCategory() {
   };
 }
 
-// Complete categorized inventory matching HSHO's real `inventory` object + all currency aliases
-// Kept clean without triple-duplication so it stays fast (~500 KB max instead of 5,061 KB)
-router.all('/player/inventory/getAll', async (req, res) => {
+// Original Mirage API inventory/getAll returning string arrays per category
+// (matching HSURGameInstance::RefreshInventoryCharacters -> GetStringArrayField)
+router.all('/player/inventory/getAll', async (_req, res) => {
   const catalog = inventoryService.loadCatalog();
   const defaultQty = Number.parseInt(process.env.FREE_CONSUMABLE_QUANTITY || '999', 10) || 999;
 
-  const byCat = {
+  const state = {
+    devAccount: false,
     characters: [],
+    items: [],
+    itemCounts: [],
     skins: [],
-    costumes: [],
-    heads: [],
-    backs: [],
-    cosmetics: [],
-    perkActive: [],
-    perkPassive: [],
-    consumables: [],
-    curseRelics: [],
-    offerings: [],
-    rituals: [],
-    talismans: [],
-    effects: [],
-    emotes: [],
-    poses: [],
+    perks: [],
     profiles: [],
     stickers: [],
+    heads: [],
+    backs: [],
+    costumes: [],
+    rituals: [],
+    cosmeticconsume: [],
     bundles: [],
-    currencies: []
-  };
-
-  const catMap = {
-    character: 'characters',
-    skin: 'skins',
-    costume: 'costumes',
-    head: 'heads',
-    back: 'backs',
-    cosmetic: 'cosmetics',
-    perk_active: 'perkActive',
-    perk_passive: 'perkPassive',
-    consumable: 'consumables',
-    curserelic: 'curseRelics',
-    offering: 'offerings',
-    ritual: 'rituals',
-    talisman: 'talismans',
-    effect: 'effects',
-    emote: 'emotes',
-    pose: 'poses',
-    profile: 'profiles',
-    sticker: 'stickers',
-    bundle: 'bundles',
-    currency: 'currencies'
+    poses: [],
+    effects: []
   };
 
   for (const item of catalog) {
-    const key = catMap[item.category];
-    if (!key) continue;
-    byCat[key].push(item.itemId);
-  }
-
-  byCat.perks = [...byCat.perkActive, ...byCat.perkPassive];
-  // Capitalized category names read by HSURGameInstance RefreshInventory* / LocalInventory
-  Object.assign(byCat, {
-    Backs: byCat.backs,
-    Bundles: byCat.bundles,
-    Characters: byCat.characters,
-    CosmeticItems: byCat.cosmetics,
-    Costumes: byCat.costumes,
-    CurseItems: byCat.curserelic,
-    Effects: byCat.effects,
-    Emotes: byCat.emotes,
-    Heads: byCat.heads,
-    ImmortalItems: byCat.curserelic,
-    Items: byCat.consumables,
-    Lootboxs: byCat.bundles,
-    Offering: byCat.offerings,
-    Perks: byCat.perks,
-    Poses: byCat.poses,
-    Profiles: byCat.profiles,
-    RelicItems: byCat.curserelic,
-    Rituals: byCat.rituals,
-    Skins: byCat.skins,
-    Stickers: byCat.stickers,
-    Talisman: byCat.talismans,
-    Currency: byCat.currencies,
-    defaultQuantity: defaultQty
-  });
-  const characterIds = byCat.characters;
-  const flatItems = catalog.map((i) => i.itemId);
-
-  let balance = currencyService.buildBalanceObject(null);
-  if (getDBStatus().connected) {
-    const resolved = await resolvePlayerByToken(req);
-    if (resolved.player) {
-      balance = currencyService.buildBalanceObject(resolved.player);
+    const id = item.itemId;
+    switch (item.category) {
+      case 'character': state.characters.push(id); break;
+      case 'skin': state.skins.push(id); break;
+      case 'perk_active':
+      case 'perk_passive': state.perks.push(id); break;
+      case 'profile': state.profiles.push(id); break;
+      case 'sticker': state.stickers.push(id); break;
+      case 'head': state.heads.push(id); break;
+      case 'back': state.backs.push(id); break;
+      case 'costume': state.costumes.push(id); break;
+      case 'ritual': state.rituals.push(id); break;
+      case 'cosmetic': state.cosmeticconsume.push(id); break;
+      case 'bundle': state.bundles.push(id); break;
+      case 'pose': state.poses.push(id); break;
+      case 'effect': state.effects.push(id); break;
+      case 'consumable':
+      case 'offering':
+      case 'talisman':
+      case 'curserelic':
+        state.items.push(id);
+        state.itemCounts.push(defaultQty);
+        break;
+      default:
+        break;
     }
   }
 
   return res.status(200).json({
     status: 1,
-    unlockAll: true,
-    price: 0,
-    totalCount: catalog.length,
-    ...balance,
-    CharacterList: characterIds,
-    items: flatItems,
-    inventoryByCategory: byCat,
-    data: { ...byCat, ...balance, CharacterList: characterIds },
-    player: { CharacterList: characterIds, inventory: { characters: characterIds }, ...balance }
+    data: state
   });
 });
 

@@ -2,8 +2,7 @@ const crypto = require('crypto');
 const Player = require('../models/Player');
 const ServerInfo = require('../models/ServerInfo');
 const { getDBStatus } = require('../config/db');
-const { isFreeAllEnabled, loadCatalog, getDefaultPlayerInventory } = require('./inventoryService');
-const { buildBalanceObject, repairPlayerCurrencies } = require('./currencyService');
+const { isFreeAllEnabled, loadCatalog } = require('./inventoryService');
 
 function getSessionTTLMs() {
   const hours = Number.parseFloat(process.env.SESSION_TTL_HOURS || '24');
@@ -67,6 +66,126 @@ function extractSteamId(payload = {}, headers = {}) {
   return null;
 }
 
+function buildOwnershipMap(items, qty = 1) {
+  const map = {};
+  for (const id of items) {
+    map[id] = qty;
+  }
+  return map;
+}
+
+function buildInventoryMapsFromCatalog() {
+  const catalog = loadCatalog();
+  const defaultQty = Number.parseInt(process.env.FREE_CONSUMABLE_QUANTITY || '999', 10) || 999;
+
+  const grouped = {
+    characters: [],
+    skins: [],
+    perks: [],
+    profiles: [],
+    stickers: [],
+    heads: [],
+    backs: [],
+    costumes: [],
+    rituals: [],
+    cosmeticconsume: [],
+    bundles: [],
+    poses: [],
+    effects: [],
+    items: []
+  };
+
+  for (const item of catalog) {
+    const id = item.itemId;
+    switch (item.category) {
+      case 'character': grouped.characters.push(id); break;
+      case 'skin': grouped.skins.push(id); break;
+      case 'perk_active':
+      case 'perk_passive': grouped.perks.push(id); break;
+      case 'profile': grouped.profiles.push(id); break;
+      case 'sticker': grouped.stickers.push(id); break;
+      case 'head': grouped.heads.push(id); break;
+      case 'back': grouped.backs.push(id); break;
+      case 'costume': grouped.costumes.push(id); break;
+      case 'ritual': grouped.rituals.push(id); break;
+      case 'cosmetic': grouped.cosmeticconsume.push(id); break;
+      case 'bundle': grouped.bundles.push(id); break;
+      case 'pose': grouped.poses.push(id); break;
+      case 'effect': grouped.effects.push(id); break;
+      case 'consumable':
+      case 'offering':
+      case 'talisman':
+      case 'curserelic':
+        grouped.items.push(id);
+        break;
+      default:
+        break;
+    }
+  }
+
+  return {
+    characters: buildOwnershipMap(grouped.characters, 1),
+    skins: buildOwnershipMap(grouped.skins, 1),
+    perks: buildOwnershipMap(grouped.perks, 1),
+    profiles: buildOwnershipMap(grouped.profiles, 1),
+    stickers: buildOwnershipMap(grouped.stickers, 1),
+    heads: buildOwnershipMap(grouped.heads, 1),
+    backs: buildOwnershipMap(grouped.backs, 1),
+    costumes: buildOwnershipMap(grouped.costumes, 1),
+    rituals: buildOwnershipMap(grouped.rituals, defaultQty),
+    cosmeticconsume: buildOwnershipMap(grouped.cosmeticconsume, 1),
+    bundles: buildOwnershipMap(grouped.bundles, 1),
+    poses: buildOwnershipMap(grouped.poses, 1),
+    effects: buildOwnershipMap(grouped.effects, 1),
+    items: buildOwnershipMap(grouped.items, defaultQty)
+  };
+}
+
+function buildDefaultCharacterSlot() {
+  return {
+    hunterSlot: [
+      {
+        level_data: { level: 0, currenctExp: 0, totalExp: 0, nextLevelExp: 0 },
+        character: 'Hunter_Belle',
+        perkPassive: ['None', 'None', 'None'],
+        cosmetic_hat: 'None',
+        cosmetic_cloth: 'None',
+        cosmetic_back: 'None',
+        cosmetic_acc1: 'None',
+        cosmetic_acc2: 'None',
+        cosmetic_acc3: 'None',
+        ritual_stand: 'None',
+        ritual_ghost: 'None',
+        cosmetic_pose: { victory: 'None', defeat: 'None' },
+        cosmetic_effect: { spawn: 'None', kill: 'None' },
+        skin: 'Skin_Belle_D_Default',
+        emote: ['None', 'None', 'None', 'None']
+      }
+    ],
+    survivorSlot: [
+      {
+        level_data: { level: 0, currenctExp: 0, totalExp: 0, nextLevelExp: 0 },
+        character: 'Survivor_Tim',
+        perkPassive: ['None', 'None', 'None'],
+        cosmetic_hat: 'None',
+        cosmetic_cloth: 'None',
+        cosmetic_back: 'None',
+        cosmetic_acc1: 'None',
+        cosmetic_acc2: 'None',
+        cosmetic_acc3: 'None',
+        ritual_stand: 'None',
+        ritual_ghost: 'None',
+        cosmetic_pose: { victory: 'None', defeat: 'None' },
+        cosmetic_effect: { spawn: 'None', kill: 'None' },
+        skin: 'Skin_Tim_D_Default',
+        emote: ['None', 'None', 'None', 'None']
+      }
+    ],
+    characterhunteritem: 'Hunter_Belle',
+    characteritem: 'Survivor_Tim'
+  };
+}
+
 const DEFAULT_IMMORTAL_DATA = [
   'Belle_Cutter_00007',
   'Ratri_Bracelet_00004',
@@ -83,8 +202,10 @@ const DEFAULT_IMMORTAL_DATA = [
 ];
 
 /**
- * Login / Auth service — kept lightweight (<15 KB) so login is fast and never stalls the UI.
- * Never overwrites saved characterSlot / profile / stickerSlot / currencies on existing players.
+ * Original Mirage API authentication service.
+ * Returns the exact `{ status: 1, data: { player: { ... } } }` envelope
+ * with map-based inventory ownership (`{ itemId: qty }`) and proper profile shape
+ * (`{ profileType, display, displayName, updatedAt }`).
  */
 async function loginStarter(payload = {}, headers = {}) {
   const keys = payload && typeof payload === 'object' ? Object.keys(payload) : [];
@@ -102,30 +223,25 @@ async function loginStarter(payload = {}, headers = {}) {
   const sessionExpiresAt = new Date(now.getTime() + getSessionTTLMs());
   const freeAll = isFreeAllEnabled();
 
-  const catalog = loadCatalog();
-  const characterIds = catalog.filter((i) => i.category === 'character').map((i) => i.itemId);
-
-  let serverInfo = {
-    correctversion: true,
-    serverVersion: '1.0.6.0',
-    ServerDevVersion: '0.0.0.1',
-    IsOnline: true,
-    IsDevOnline: false
-  };
+  const inventoryMaps = buildInventoryMapsFromCatalog();
+  const defaultSlots = buildDefaultCharacterSlot();
 
   let playerData = {
-    playerId: cleanSteamId,
     steamId: cleanSteamId,
+    playerId: cleanSteamId,
     username: cleanUsername,
     displayName: cleanUsername,
     coin: 5000,
     amethyst: 5000,
     amulet: 5000,
-    level: 100,
-    exp: 999999,
-    role: 'survivor',
-    profile: { name: cleanUsername, avatar: '', frame: '', title: '' },
-    characterSlot: {},
+    role: 'hunter',
+    profile: {
+      profileType: 1,
+      display: 'Profile_Default',
+      displayName: cleanUsername,
+      updatedAt: now.toISOString()
+    },
+    characterSlot: defaultSlots,
     stickerSlot: { survivor: [], hunter: [] },
     banStatus: { isBanned: false, reason: '', until: null, penaltyLevel: 0 },
     playerRecord: { survivor: {}, hunter: {} },
@@ -135,236 +251,94 @@ async function loginStarter(payload = {}, headers = {}) {
   };
 
   if (getDBStatus().connected) {
-    const [doc, player] = await Promise.all([
-      ServerInfo.findOne().lean().catch(() => null),
-      Player.findOneAndUpdate(
-        { steamId: cleanSteamId },
-        {
-          $set: {
-            steamId: cleanSteamId,
-            session_token: sessionToken,
-            sessionExpiresAt,
-            username: cleanUsername,
-            isOnline: true,
-            lastOnline: now
-          },
-          $setOnInsert: {
-            playerId: cleanSteamId,
-            displayName: cleanUsername,
-            profile: { name: cleanUsername, avatar: '', frame: '', title: '' },
-            coin: 5000,
-            amethyst: 5000,
-            amulet: 5000,
-            level: 100,
-            exp: 999999,
-            characterSlot: {},
-            role: 'survivor',
-            banStatus: {
-              isBanned: false,
-              reason: '',
-              until: null,
-              penaltyLevel: 0,
-              warnings: 0,
-              history: [],
-              updatedAt: null,
-              updatedBy: ''
-            },
-            playerRecord: { survivor: {}, hunter: {} },
-            stickerSlot: { survivor: [], hunter: [] },
-            inventory: {},
-            immortalData: DEFAULT_IMMORTAL_DATA,
-            auth: [{ provider: 'steam', steamId: cleanSteamId, linkedAt: now }]
-          }
+    const player = await Player.findOneAndUpdate(
+      { steamId: cleanSteamId },
+      {
+        $set: {
+          steamId: cleanSteamId,
+          session_token: sessionToken,
+          sessionExpiresAt,
+          username: cleanUsername,
+          isOnline: true,
+          lastOnline: now
         },
-        { new: true, upsert: true }
-      ).lean()
-    ]);
+        $setOnInsert: {
+          playerId: cleanSteamId,
+          displayName: cleanUsername,
+          profile: {
+            profileType: 1,
+            display: 'Profile_Default',
+            displayName: cleanUsername,
+            updatedAt: now.toISOString()
+          },
+          coin: 5000,
+          amethyst: 5000,
+          amulet: 5000,
+          characterSlot: defaultSlots,
+          role: 'hunter',
+          banStatus: {
+            isBanned: false,
+            reason: '',
+            until: null,
+            penaltyLevel: 0,
+            warnings: 0,
+            history: [],
+            updatedAt: null,
+            updatedBy: ''
+          },
+          playerRecord: { survivor: {}, hunter: {} },
+          stickerSlot: { survivor: [], hunter: [] },
+          inventory: freeAll ? inventoryMaps : {},
+          immortalData: DEFAULT_IMMORTAL_DATA,
+          auth: [{ authType: 'STEAM', extId: cleanSteamId, authAt: now.toISOString() }]
+        }
+      },
+      { new: true, upsert: true }
+    ).lean();
 
-    if (doc) {
-      serverInfo = {
-        correctversion: doc.correctversion ?? true,
-        serverVersion: doc.serverVersion || doc.version || '1.0.6.0',
-        ServerDevVersion: doc.ServerDevVersion || '0.0.0.1',
-        IsOnline: doc.IsOnline ?? true,
-        IsDevOnline: doc.IsDevOnline ?? false
-      };
-    }
-    if (player) {
-      await repairPlayerCurrencies({ _id: player._id }, player).catch(() => false);
-      playerData = player;
-    }
+    if (player) playerData = player;
   }
 
-  const balance = buildBalanceObject(playerData);
-  const { coin: coinVal, gem: gemVal, token: tokenVal } = balance;
-  const levelVal = playerData.level ?? 100;
-  const expVal = playerData.exp ?? 999999;
-  const playerIdVal = playerData.playerId || cleanSteamId;
-  const displayNameVal = playerData.displayName || cleanUsername;
-  const savedSlots =
-    playerData.characterSlot && typeof playerData.characterSlot === 'object' && Object.keys(playerData.characterSlot).length > 0
-      ? playerData.characterSlot
-      : {
-          hunterSlot: [],
-          survivorSlot: [],
-          characterhunteritem: 'Hunter_Belle',
-          characteritem: 'Survivor_Tim'
-        };
-  const savedProfile =
-    playerData.profile && typeof playerData.profile === 'object'
-      ? {
-          name: playerData.profile.name || displayNameVal,
-          displayName: playerData.profile.displayName || playerData.profile.name || displayNameVal,
-          avatar: playerData.profile.avatar || '',
-          frame: playerData.profile.frame || '',
-          title: playerData.profile.title || ''
-        }
-      : {
-          name: displayNameVal,
-          displayName: displayNameVal,
-          avatar: '',
-          frame: '',
-          title: ''
-        };
+  const profileObj = {
+    profileType: (playerData.profile && playerData.profile.profileType) || 1,
+    display: (playerData.profile && playerData.profile.display) || 'Profile_Default',
+    displayName: (playerData.profile && playerData.profile.displayName) || playerData.displayName || cleanUsername,
+    updatedAt: (playerData.profile && playerData.profile.updatedAt) || now.toISOString()
+  };
 
-  // Exact shape expected by YGG GetData Player -> data.player.*
-  // Discovered from YGGGameServiceFunctionLibrary.json in Mirage storage!
-  const yggPlayerObject = {
-    _id: playerData._id ? String(playerData._id) : playerIdVal,
-    id: playerIdVal,
-    playerId: playerIdVal,
-    PlayerId: playerIdVal,
-    GSID: playerIdVal,
+  const savedSlots =
+    playerData.characterSlot &&
+    typeof playerData.characterSlot === 'object' &&
+    (playerData.characterSlot.characterhunteritem || playerData.characterSlot.characteritem)
+      ? playerData.characterSlot
+      : defaultSlots;
+
+  const responsePlayer = {
+    auth: [{ authType: 'STEAM', extId: cleanSteamId, authAt: now.toISOString() }],
     steamId: cleanSteamId,
-    CSteamID: cleanSteamId,
+    playerId: playerData.playerId || cleanSteamId,
     session_token: sessionToken,
-    PlayerSessionID: sessionToken,
-    username: playerData.username || cleanUsername,
-    displayName: displayNameVal,
-    Name: displayNameVal,
-    coin: coinVal,
-    amethyst: gemVal,
-    amulet: tokenVal,
-    gem: gemVal,
-    token: tokenVal,
-    Coin: coinVal,
-    Gem: gemVal,
-    Token: tokenVal,
-    level: levelVal,
-    exp: expVal,
-    Level: levelVal,
-    Exp: expVal,
-    ...balance,
-    role: playerData.role || 'survivor',
-    profile: savedProfile,
+    profile: profileObj,
+    coin: playerData.coin ?? 5000,
+    amethyst: playerData.amethyst ?? 5000,
+    amulet: playerData.amulet ?? 5000,
     characterSlot: savedSlots,
-    stickerSlot: playerData.stickerSlot || { survivor: [], hunter: [] },
+    role: playerData.role || 'hunter',
     banStatus: playerData.banStatus || { isBanned: false, reason: '', until: null, penaltyLevel: 0 },
     playerRecord: playerData.playerRecord || { survivor: {}, hunter: {} },
+    stickerSlot: playerData.stickerSlot || { survivor: [], hunter: [] },
+    inventory: freeAll ? inventoryMaps : (playerData.inventory || {}),
     immortalData: playerData.immortalData || DEFAULT_IMMORTAL_DATA,
-    inventory: {
-      ...getDefaultPlayerInventory(),
-      ...(playerData.inventory || {})
-    },
     isOnline: true,
     lastOnline: now.toISOString()
   };
 
   return {
     status: 1,
-    success: true,
-    error: null,
-    message: 'Login successful.',
-    session_token: sessionToken,
-    authToken: sessionToken,
-    PlayerSessionID: sessionToken,
-    userId: playerIdVal,
-    expiresAt: sessionExpiresAt.toISOString(),
-    steamId: cleanSteamId,
-    CSteamID: cleanSteamId,
-    PlayerId: playerIdVal,
-    GSID: playerIdVal,
-    Name: displayNameVal,
-    displayName: displayNameVal,
-    ...balance,
-    Player: {
-      GSID: playerIdVal,
-      displayName: displayNameVal
-    },
-    PlayerBalance: {
-      Coin: coinVal,
-      Gem: gemVal,
-      Token: tokenVal
-    },
-    Coin: coinVal,
-    Gem: gemVal,
-    Token: tokenVal,
-    Level: levelVal,
-    Exp: expVal,
-    coin: coinVal,
-    gem: gemVal,
-    token: tokenVal,
-    amethyst: gemVal,
-    amulet: tokenVal,
-    CharacterList: characterIds,
-    IsOnline: serverInfo.IsOnline,
-    isOnline: serverInfo.IsOnline,
-    IsDevOnline: serverInfo.IsDevOnline,
-    correctversion: serverInfo.correctversion,
-    serverVersion: serverInfo.serverVersion,
-    ServerDevVersion: serverInfo.ServerDevVersion,
-    serverInfo,
-    serverinfo: serverInfo,
-    unlockAllItems: freeAll,
-    player: yggPlayerObject,
     data: {
-      player: yggPlayerObject,
-      session_token: sessionToken,
-      authToken: sessionToken,
-      PlayerSessionID: sessionToken,
-      userId: playerIdVal,
-      steamId: cleanSteamId,
-      CSteamID: cleanSteamId,
-      PlayerId: playerIdVal,
-      GSID: playerIdVal,
-      Name: displayNameVal,
-      displayName: displayNameVal,
-      ...balance,
-      Player: {
-        GSID: playerIdVal,
-        displayName: displayNameVal
-      },
-      PlayerBalance: {
-        Coin: coinVal,
-        Gem: gemVal,
-        Token: tokenVal
-      },
-      Coin: coinVal,
-      Gem: gemVal,
-      Token: tokenVal,
-      Level: levelVal,
-      Exp: expVal,
-      coin: coinVal,
-      gem: gemVal,
-      token: tokenVal,
-      amethyst: gemVal,
-      amulet: tokenVal,
-      role: playerData.role || 'survivor',
-      profile: savedProfile,
-      characterSlot: savedSlots,
-      stickerSlot: playerData.stickerSlot || { survivor: [], hunter: [] },
-      playerRecord: playerData.playerRecord || { survivor: {}, hunter: {} },
-      banStatus: playerData.banStatus || { isBanned: false, reason: '', until: null, penaltyLevel: 0 },
-      immortalData: playerData.immortalData || DEFAULT_IMMORTAL_DATA,
-      CharacterList: characterIds,
-      serverInfo,
-      IsOnline: serverInfo.IsOnline,
-      correctversion: serverInfo.correctversion,
-      serverVersion: serverInfo.serverVersion,
-      ServerDevVersion: serverInfo.ServerDevVersion,
-      IsDevOnline: serverInfo.IsDevOnline
+      player: responsePlayer
     }
   };
 }
 
-module.exports = { loginStarter, extractSteamId };
+module.exports = { loginStarter, extractSteamId, buildInventoryMapsFromCatalog };
