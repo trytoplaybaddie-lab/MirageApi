@@ -233,6 +233,7 @@ router.all('/player/inventory/getAll', async (req, res) => {
     Coin: coinVal,
     Gem: gemVal,
     Token: tokenVal,
+    PlayerBalance: { Coin: coinVal, Gem: gemVal, Token: tokenVal },
     CharacterList: characterIds,
     items: flatItems,
     data: byCat
@@ -248,8 +249,6 @@ function handleListAllItems(_req, res) {
     shortCode: i.itemId,
     category: i.category,
     price: 0,
-    currencyCosts: { COIN: 0, GEM: 0, TOKEN: 0 },
-    tags: inferTagsForItem(i.itemId, i.category),
     unlocked: true
   }));
   return res.status(200).json({

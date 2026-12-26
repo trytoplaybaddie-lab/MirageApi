@@ -203,7 +203,9 @@ async function loginStarter(payload = {}, headers = {}) {
     error: null,
     message: 'Login successful.',
     session_token: sessionToken,
+    authToken: sessionToken,
     PlayerSessionID: sessionToken,
+    userId: playerData.playerId || cleanSteamId,
     expiresAt: sessionExpiresAt.toISOString(),
     steamId: cleanSteamId,
     CSteamID: cleanSteamId,
@@ -211,6 +213,15 @@ async function loginStarter(payload = {}, headers = {}) {
     GSID: playerData.playerId || cleanSteamId,
     Name: playerData.displayName || cleanUsername,
     displayName: playerData.displayName || cleanUsername,
+    Player: {
+      GSID: playerData.playerId || cleanSteamId,
+      displayName: playerData.displayName || cleanUsername
+    },
+    PlayerBalance: {
+      Coin: coinVal,
+      Gem: gemVal,
+      Token: tokenVal
+    },
     Coin: coinVal,
     Gem: gemVal,
     Token: tokenVal,
@@ -233,13 +244,24 @@ async function loginStarter(payload = {}, headers = {}) {
     unlockAllItems: freeAll,
     data: {
       session_token: sessionToken,
+      authToken: sessionToken,
       PlayerSessionID: sessionToken,
+      userId: playerData.playerId || cleanSteamId,
       steamId: cleanSteamId,
       CSteamID: cleanSteamId,
       PlayerId: playerData.playerId || cleanSteamId,
       GSID: playerData.playerId || cleanSteamId,
       Name: playerData.displayName || cleanUsername,
       displayName: playerData.displayName || cleanUsername,
+      Player: {
+        GSID: playerData.playerId || cleanSteamId,
+        displayName: playerData.displayName || cleanUsername
+      },
+      PlayerBalance: {
+        Coin: coinVal,
+        Gem: gemVal,
+        Token: tokenVal
+      },
       Coin: coinVal,
       Gem: gemVal,
       Token: tokenVal,
