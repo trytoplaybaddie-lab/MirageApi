@@ -198,6 +198,14 @@ router.all('/player/inventory/getAll', async (req, res) => {
 
   byCat.perks = [...byCat.perkActive, ...byCat.perkPassive];
   const characterIds = byCat.characters.map((x) => x.itemId);
+  const flatItems = catalog.map((i) => ({
+    id: i.itemId,
+    itemId: i.itemId,
+    category: i.category,
+    quantity: i.category === 'consumable' || i.category === 'offering' || i.category === 'ritual' ? defaultQty : 1,
+    owned: true,
+    unlocked: true
+  }));
 
   let coinVal = 5000;
   let gemVal = 5000;
@@ -225,6 +233,7 @@ router.all('/player/inventory/getAll', async (req, res) => {
     Gem: gemVal,
     Token: tokenVal,
     CharacterList: characterIds,
+    items: flatItems,
     data: byCat
   });
 });
@@ -540,6 +549,28 @@ router.all('/store/buy', (req, res) => {
 router.all('/gacha/static/api/banner', (_req, res) => {
   const banners = readStaticJson('gacha/banners.json', []);
   return res.json({ status: 1, data: banners });
+});
+
+// Greedy Pot / Lootbox Go stats (fixed HTTP 404 from api-requests.log)
+router.all(['/lootboxgo/api/stat', '/lootboxgo/api/get', '/lootboxgo/api/list'], (req, res) => {
+  const shortCode = (req.query && req.query.loot_box_short_code) || 'Default_Gacha';
+  return res.json({
+    status: 1,
+    error: null,
+    loot_box_short_code: shortCode,
+    data: {
+      loot_box_short_code: shortCode,
+      total_open: 0,
+      pity: 0,
+      max_pity: 100,
+      rates: {
+        common: 60,
+        rare: 25,
+        epic: 10,
+        legendary: 5
+      }
+    }
+  });
 });
 
 router.all('/gacha/roll', (req, res) => {
