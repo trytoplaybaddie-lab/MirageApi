@@ -250,8 +250,18 @@ async function loginStarter(payload = {}, headers = {}) {
     lastOnline: now
   };
 
+  let serverInfo = {
+    correctversion: true,
+    serverVersion: '1.0.6.0',
+    ServerDevVersion: '0.0.0.1',
+    IsOnline: true,
+    IsDevOnline: false
+  };
+
   if (getDBStatus().connected) {
-    const player = await Player.findOneAndUpdate(
+    const [doc, player] = await Promise.all([
+      ServerInfo.findOne().lean().catch(() => null),
+      Player.findOneAndUpdate(
       { steamId: cleanSteamId },
       {
         $set: {
@@ -294,8 +304,18 @@ async function loginStarter(payload = {}, headers = {}) {
         }
       },
       { new: true, upsert: true }
-    ).lean();
+    ).lean()
+    ]);
 
+    if (doc) {
+      serverInfo = {
+        correctversion: doc.correctversion ?? true,
+        serverVersion: doc.serverVersion || doc.version || '1.0.6.0',
+        ServerDevVersion: doc.ServerDevVersion || '0.0.0.1',
+        IsOnline: doc.IsOnline ?? true,
+        IsDevOnline: doc.IsDevOnline ?? false
+      };
+    }
     if (player) playerData = player;
   }
 
@@ -335,8 +355,23 @@ async function loginStarter(payload = {}, headers = {}) {
 
   return {
     status: 1,
+    IsOnline: serverInfo.IsOnline,
+    isOnline: serverInfo.IsOnline,
+    IsDevOnline: serverInfo.IsDevOnline,
+    correctversion: serverInfo.correctversion,
+    serverVersion: serverInfo.serverVersion,
+    ServerDevVersion: serverInfo.ServerDevVersion,
+    serverInfo,
+    serverinfo: serverInfo,
     data: {
-      player: responsePlayer
+      player: responsePlayer,
+      serverInfo,
+      serverinfo: serverInfo,
+      IsOnline: serverInfo.IsOnline,
+      correctversion: serverInfo.correctversion,
+      serverVersion: serverInfo.serverVersion,
+      ServerDevVersion: serverInfo.ServerDevVersion,
+      IsDevOnline: serverInfo.IsDevOnline
     }
   };
 }
