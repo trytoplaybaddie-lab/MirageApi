@@ -157,7 +157,10 @@ router.all('/player/inventory/getAll', async (req, res) => {
       bulletAmount: 50,
       coin,
       amethyst,
-      amulet
+      amulet,
+      Coin: coin,
+      Gem: amethyst,
+      Token: amulet
     }
   });
 });
@@ -655,33 +658,114 @@ async function getBalanceForRequest(req) {
   return currencyService.buildBalanceObject(null);
 }
 
-router.all('/store/list', async (req, res) => {
-  const products = getAllStoreProducts();
-  const balance = await getBalanceForRequest(req);
+// Original Mirage store shelf builder matching the exact storeType & productListingOnShelfWithTitle
+// structure expected by the game client's Store UI. All products come from Mirage's own inventory-bundle.json.
+let _storeShelvesCache = null;
+function buildStoreShelves() {
+  if (_storeShelvesCache) return _storeShelvesCache;
+  const inv = inventoryAll.getInventoryAll();
+  const nowIso = '2026-01-01T00:00:00+07:00';
+
+  const makeListing = (shortCode, category, currencyType = 1, tags = []) => ({
+    _id: shortCode,
+    title: shortCode,
+    description: shortCode,
+    shortCode,
+    steamProductId: '',
+    imageURL: '',
+    tags: [category, ...tags],
+    isActive: true,
+    itemsInBundle: [{ amount: 1, shortCode }],
+    maxQuantityPerUser: null,
+    priceTags: [{ currencyType, price: 0 }],
+    discountPriceTags: [],
+    listingPolicy: { type: 1, startAt: nowIso },
+    discountPolicy: {},
+    createdAt: nowIso,
+    updatedAt: nowIso
+  });
+
+  const makeShelf = (shortCode, title, storeType, listings) => ({
+    _id: shortCode,
+    title,
+    shortCode,
+    storeType,
+    productListingOnShelf: listings.map((l) => l._id),
+    storeOperateInfo: { type: 1, startAt: nowIso },
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    productListingOnShelfWithTitle: listings
+  });
+
+  const lootboxListings = [
+    makeListing('Default_Gacha', 'gacha', 2, ['Gacha']),
+    makeListing('Bullet_Gacha', 'gacha', 2, ['Gacha'])
+  ];
+  const featuredListings = [
+    ...inv.bundles.slice(0, 12).map((id) => makeListing(id, 'bundle', 1, ['featured'])),
+    ...inv.characters.slice(0, 12).map((id) => makeListing(id, 'character', 1, ['featured']))
+  ];
+  const directListings = [
+    ...inv.characters.map((id) => makeListing(id, 'character', 1, [id.startsWith('Hunter_') ? 'hunter' : 'survivor'])),
+    ...inv.skins.slice(0, 40).map((id) => makeListing(id, 'skin', 1)),
+    ...inv.perks.slice(0, 40).map((id) => makeListing(id, 'perk', 1)),
+    ...inv.effects.map((id) => makeListing(id, 'effect', 1, ['hunter']))
+  ];
+  const amethystListings = inv.skins.slice(0, 30).map((id) => makeListing(id, 'skin', 2, ['amethyst']));
+  const amuletListings = inv.costumes.slice(0, 30).map((id) => makeListing(id, 'costume', 3, ['amulet']));
+  const webinfluListings = inv.heads.slice(0, 20).map((id) => makeListing(id, 'head', 1, ['webinflu']));
+
+  _storeShelvesCache = [
+    makeShelf('recommend_store', 'Featured Store', 1, featuredListings),
+    makeShelf('direct_sale_store', 'Direct Sale Store', 2, directListings),
+    makeShelf('amethys_store', 'Amethyst Store', 4, amethystListings),
+    makeShelf('lootbox_store', 'Lootbox Store', 8, lootboxListings),
+    makeShelf('amulet_store', 'Amulet Store', 9, amuletListings),
+    makeShelf('webinflu_store', 'Web Influencer Store', 10, webinfluListings)
+  ];
+  return _storeShelvesCache;
+}
+
+router.all('/store/list', async (_req, res) => {
+  const store = buildStoreShelves();
   return res.json({
-    status: 1, error: null, unlockAll: true, price: 0,
-    ...balance,
-    store: products, products, virtualGoods: products, data: products
+    status: true,
+    data: {
+      next: {},
+      previous: {},
+      store
+    }
   });
 });
 
-router.all('/productlisting/list', async (req, res) => {
-  const products = getAllStoreProducts();
-  const balance = await getBalanceForRequest(req);
+router.all('/productlisting/list', async (_req, res) => {
+  const shelves = buildStoreShelves();
+  const productListing = {};
+  for (const shelf of shelves) {
+    for (const item of shelf.productListingOnShelfWithTitle) {
+      productListing[item._id] = item;
+    }
+  }
   return res.json({
-    status: 1, error: null, unlockAll: true, price: 0,
-    ...balance,
-    products, list: products, virtualGoods: products, data: products
+    status: true,
+    data: {
+      next: {},
+      previous: {},
+      totalDocument: Object.keys(productListing).length,
+      productListing
+    }
   });
 });
 
-router.all('/store/ghostmarket/list', async (req, res) => {
-  const products = getAllStoreProducts();
-  const balance = await getBalanceForRequest(req);
+router.all('/store/ghostmarket/list', async (_req, res) => {
+  const store = buildStoreShelves();
   return res.json({
-    status: 1, error: null, unlockAll: true, price: 0,
-    ...balance,
-    store: products, products, items: products, data: products
+    status: true,
+    data: {
+      next: {},
+      previous: {},
+      store
+    }
   });
 });
 
@@ -863,18 +947,47 @@ router.get('/lootboxgo/api/items', (req, res) => {
   });
 });
 
-// POST /live/lootboxgo/api/open (free random roll from own catalog)
+// POST /live/lootboxgo/api/open (exact response structure expected by Greedy Pot UI, using Mirage's own inventory)
 router.post('/lootboxgo/api/open', (req, res) => {
-  const count = Math.min(Math.max(Number((req.body && req.body.count) || 1), 1), 10);
-  const pool = inventoryService.loadCatalog().filter(
-    (i) => i.category === 'skin' || i.category === 'costume' || i.category === 'head' || i.category === 'back' || i.category === 'character'
-  );
-  const rewards = [];
-  for (let i = 0; i < count && pool.length > 0; i++) {
+  const shortCode = String((req.body && req.body.loot_box_short_code) || 'Default_Gacha');
+  const amount = Math.min(Math.max(Number((req.body && (req.body.amount || req.body.count)) || 1), 1), 100);
+  const inv = inventoryAll.getInventoryAll();
+  const pool = [
+    ...inv.skins.map((id) => ({ id, type: 'skin' })),
+    ...inv.costumes.map((id) => ({ id, type: 'costume' })),
+    ...inv.heads.map((id) => ({ id, type: 'head' })),
+    ...inv.backs.map((id) => ({ id, type: 'back' })),
+    ...inv.characters.map((id) => ({ id, type: 'character' }))
+  ];
+
+  const lootdrops = [];
+  for (let i = 0; i < amount && pool.length > 0; i++) {
     const picked = pool[Math.floor(Math.random() * pool.length)];
-    rewards.push({ id: picked.itemId, shortCode: picked.itemId, category: picked.category, quantity: 1, cost: 0 });
+    const rarity = String((Math.floor(Math.random() * 5)) + 1);
+    lootdrops.push({
+      short_code: picked.id,
+      name: picked.id,
+      type: picked.type,
+      rarity,
+      amount: 1,
+      duplicate_exchange: {
+        enable: true,
+        short_code: 'coin',
+        amount: Number(rarity) * 100,
+        type: 'currency'
+      },
+      is_dup: false
+    });
   }
-  return res.json({ status: 1, error: null, cost: 0, rewards, data: rewards });
+
+  return res.status(200).json({
+    status: 'success',
+    data: {
+      loot_box_type_str: shortCode,
+      loot_box_amount: amount,
+      lootdrops
+    }
+  });
 });
 
 router.all('/gacha/roll', (req, res) => {
