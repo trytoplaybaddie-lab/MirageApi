@@ -1,4 +1,6 @@
 const express = require('express');
+const fs = require('fs');
+const path = require('path');
 const Player = require('../models/Player');
 const ServerInfo = require('../models/ServerInfo');
 const { getDBStatus } = require('../config/db');
@@ -8,6 +10,17 @@ const matchmakingService = require('../services/matchmakingService');
 const { resolvePlayerByToken } = require('../middleware/authMiddleware');
 
 const router = express.Router();
+const STATIC_DIR = path.join(__dirname, '..', '..', 'data', 'static');
+
+function readStaticJson(relPath, fallback) {
+  try {
+    const full = path.join(STATIC_DIR, relPath);
+    if (!fs.existsSync(full)) return fallback;
+    return JSON.parse(fs.readFileSync(full, 'utf8'));
+  } catch {
+    return fallback;
+  }
+}
 
 /**
  * Helper to look up player by session_token (or x-steam-id header fallback).
@@ -190,6 +203,7 @@ router.all('/player/characterslot/get', async (req, res) => {
 // POST|PUT /live/player/characterslot/edit
 router.all('/player/characterslot/edit', async (req, res, next) => {
   try {
+    console.log('[CharacterSlot] keys:', Object.keys(req.body || {}).join(', '));
     const player = await getPlayerFromRequest(req, res);
     if (!player) return;
 
@@ -359,31 +373,13 @@ router.all('/player/gethan', async (req, res) => {
 // ---------- STORE & PRODUCT LISTING (FREE) ----------
 
 router.all('/store/list', (_req, res) => {
-  const skins = inventoryService.getItemsByCategory('skin').slice(0, 100);
-  const chars = inventoryService.getItemsByCategory('character');
-  const items = [...chars, ...skins].map((i) => ({
-    id: i.itemId,
-    itemId: i.itemId,
-    category: i.category,
-    name: i.name,
-    price: 0,
-    currency: 'coin',
-    isFree: true
-  }));
-  return res.json({ status: 1, store: items, data: items });
+  const items = readStaticJson('store/store.json', []);
+  return res.json({ status: 1, store: items, products: items, data: items });
 });
 
 router.all('/productlisting/list', (_req, res) => {
-  const bundles = inventoryService.getItemsByCategory('bundle').map((i) => ({
-    id: i.itemId,
-    itemId: i.itemId,
-    category: 'bundle',
-    name: i.name,
-    price: 0,
-    currency: 'coin',
-    isFree: true
-  }));
-  return res.json({ status: 1, products: bundles, data: bundles });
+  const items = readStaticJson('store/store.json', []);
+  return res.json({ status: 1, products: items, list: items, data: items });
 });
 
 router.all('/store/productlisting/list/tag', (_req, res) => {
@@ -407,15 +403,7 @@ router.all('/store/buy', async (req, res) => {
 // ---------- GACHA (FREE ROLLS) ----------
 
 router.all('/gacha/static/api/banner', (_req, res) => {
-  const banners = [
-    {
-      bannerId: 'mirage_default_banner',
-      name: 'Mirage All-Items Free Banner',
-      cost: 0,
-      currency: 'coin',
-      active: true
-    }
-  ];
+  const banners = readStaticJson('gacha/banners.json', []);
   return res.json({ status: 1, banners, data: banners });
 });
 
@@ -515,7 +503,14 @@ router.all('/immortal/player/getmatch', (_req, res) => res.json({ status: 1, mat
 router.all('/immortal/get', (_req, res) => res.json({ status: 1, data: {} }));
 router.all('/bonus/api/get_bonus_data', (_req, res) => res.json({ status: 1, bonus: {}, data: {} }));
 router.all('/mailbox/get', (_req, res) => res.json({ status: 1, mails: [], data: [] }));
-router.all('/treasure/api/progress/get', (_req, res) => res.json({ status: 1, progress: 0, data: { progress: 0 } }));
+router.all('/treasure/api/progress/get', (_req, res) => {
+  const pots = readStaticJson('pots/pots.json', []);
+  return res.json({ status: 1, progress: 0, pots, data: { progress: 0, pots } });
+});
+router.all('/player/perks/get', (_req, res) => {
+  const perks = readStaticJson('exprk/perks.json', []);
+  return res.json({ status: 1, count: perks.length, perks, data: perks });
+});
 
 // Log any remaining unknown /live routes so we can add exact handlers if needed
 router.use((req, res) => {

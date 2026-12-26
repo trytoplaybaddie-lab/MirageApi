@@ -221,6 +221,13 @@ async function loginStarter(payload = {}, headers = {}) {
       coin: playerData.coin ?? 5000,
       amethyst: playerData.amethyst ?? 5000,
       amulet: playerData.amulet ?? 5000,
+      level: playerData.level ?? 100,
+      exp: playerData.exp ?? 999999,
+      currency: {
+        coin: playerData.coin ?? 5000,
+        amethyst: playerData.amethyst ?? 5000,
+        amulet: playerData.amulet ?? 5000
+      },
       role: playerData.role || 'survivor',
       profile: playerData.profile || {},
       characterSlot: playerData.characterSlot || {},
@@ -247,6 +254,13 @@ async function loginStarter(payload = {}, headers = {}) {
       coin: playerData.coin ?? 5000,
       amethyst: playerData.amethyst ?? 5000,
       amulet: playerData.amulet ?? 5000,
+      level: playerData.level ?? 100,
+      exp: playerData.exp ?? 999999,
+      currency: {
+        coin: playerData.coin ?? 5000,
+        amethyst: playerData.amethyst ?? 5000,
+        amulet: playerData.amulet ?? 5000
+      },
       characterSlot: playerData.characterSlot || {},
       stickerSlot: playerData.stickerSlot || {},
       role: playerData.role || 'survivor',
