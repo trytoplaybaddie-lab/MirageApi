@@ -129,23 +129,75 @@ function buildCompactInventoryByCategory() {
   };
 }
 
-// Fast, complete, non-duplicated inventory response (~350 KB instead of 5,061 KB)
-// Restores all currency aliases (coin/gem/token/amethyst/amulet/Coin/Gem/Token) that the game lobby parses!
+// Complete categorized inventory matching HSHO's real `inventory` object + all currency aliases
+// Kept clean without triple-duplication so it stays fast (~500 KB max instead of 5,061 KB)
 router.all('/player/inventory/getAll', async (req, res) => {
   const catalog = inventoryService.loadCatalog();
   const defaultQty = Number.parseInt(process.env.FREE_CONSUMABLE_QUANTITY || '999', 10) || 999;
-  const compactItems = catalog.map((i) => ({
-    id: i.itemId,
-    itemId: i.itemId,
-    category: i.category,
-    quantity: i.category === 'consumable' || i.category === 'offering' || i.category === 'ritual' ? defaultQty : 1,
-    owned: true,
-    unlocked: true
-  }));
-  const characterIds = catalog.filter((i) => i.category === 'character').map((i) => i.itemId);
-  const perks = catalog
-    .filter((i) => i.category === 'perk_active' || i.category === 'perk_passive')
-    .map((i) => i.itemId);
+
+  const byCat = {
+    characters: [],
+    skins: [],
+    costumes: [],
+    heads: [],
+    backs: [],
+    cosmetics: [],
+    perkActive: [],
+    perkPassive: [],
+    consumables: [],
+    curseRelics: [],
+    offerings: [],
+    rituals: [],
+    talismans: [],
+    effects: [],
+    emotes: [],
+    poses: [],
+    profiles: [],
+    stickers: [],
+    bundles: [],
+    currencies: []
+  };
+
+  const catMap = {
+    character: 'characters',
+    skin: 'skins',
+    costume: 'costumes',
+    head: 'heads',
+    back: 'backs',
+    cosmetic: 'cosmetics',
+    perk_active: 'perkActive',
+    perk_passive: 'perkPassive',
+    consumable: 'consumables',
+    curserelic: 'curseRelics',
+    offering: 'offerings',
+    ritual: 'rituals',
+    talisman: 'talismans',
+    effect: 'effects',
+    emote: 'emotes',
+    pose: 'poses',
+    profile: 'profiles',
+    sticker: 'stickers',
+    bundle: 'bundles',
+    currency: 'currencies'
+  };
+
+  for (const item of catalog) {
+    const key = catMap[item.category];
+    if (!key) continue;
+    const qty = item.category === 'consumable' || item.category === 'offering' || item.category === 'ritual'
+      ? defaultQty
+      : 1;
+    byCat[key].push({
+      id: item.itemId,
+      itemId: item.itemId,
+      quantity: qty,
+      owned: true,
+      unlocked: true
+    });
+  }
+
+  byCat.perks = [...byCat.perkActive, ...byCat.perkPassive];
+  const characterIds = byCat.characters.map((x) => x.itemId);
 
   let coinVal = 5000;
   let gemVal = 5000;
@@ -163,7 +215,7 @@ router.all('/player/inventory/getAll', async (req, res) => {
     status: 1,
     unlockAll: true,
     price: 0,
-    totalCount: compactItems.length,
+    totalCount: catalog.length,
     coin: coinVal,
     gem: gemVal,
     token: tokenVal,
@@ -173,21 +225,7 @@ router.all('/player/inventory/getAll', async (req, res) => {
     Gem: gemVal,
     Token: tokenVal,
     CharacterList: characterIds,
-    perks,
-    items: compactItems,
-    data: {
-      coin: coinVal,
-      gem: gemVal,
-      token: tokenVal,
-      amethyst: gemVal,
-      amulet: tokenVal,
-      Coin: coinVal,
-      Gem: gemVal,
-      Token: tokenVal,
-      CharacterList: characterIds,
-      perks,
-      items: compactItems
-    }
+    data: byCat
   });
 });
 
@@ -242,25 +280,43 @@ router.all(['/exprk/api/table', '/exprk/api/get', '/exprk/table'], (_req, res) =
 
 // ---------- CHARACTER SLOT, PROFILE, STICKER, CURRENCY ----------
 
-// Clean, non-recursive get
+// Matches the exact real game payload captured in api-requests.log:
+// { slots: { hunterSlot: [], survivorSlot: [], characterhunteritem: "Hunter_Belle", characteritem: "Survivor_Tim" }, role: "hunter" }
 router.all('/player/characterslot/get', async (req, res) => {
+  const defaultSlots = {
+    hunterSlot: [],
+    survivorSlot: [],
+    characterhunteritem: 'Hunter_Belle',
+    characteritem: 'Survivor_Tim'
+  };
   if (getDBStatus().connected) {
     const resolved = await resolvePlayerByToken(req);
     if (resolved.player) {
+      const saved = resolved.player.characterSlot && typeof resolved.player.characterSlot === 'object'
+        ? resolved.player.characterSlot
+        : defaultSlots;
+      const role = resolved.player.role || 'survivor';
       return res.status(200).json({
         status: 1,
         error: null,
-        data: {
-          characterSlot: resolved.player.characterSlot || {},
-          role: resolved.player.role || 'survivor'
-        }
+        slots: saved,
+        characterSlot: saved,
+        role,
+        data: { slots: saved, characterSlot: saved, role }
       });
     }
   }
-  return res.status(200).json({ status: 1, error: null, data: { characterSlot: {} } });
+  return res.status(200).json({
+    status: 1,
+    error: null,
+    slots: defaultSlots,
+    characterSlot: defaultSlots,
+    role: 'survivor',
+    data: { slots: defaultSlots, characterSlot: defaultSlots, role: 'survivor' }
+  });
 });
 
-// Clean replace — stops the 53 KB recursive bloat bug!
+// Clean save of body.slots + body.role directly into MongoDB players.characterSlot
 router.all('/player/characterslot/edit', async (req, res, next) => {
   try {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
@@ -272,10 +328,13 @@ router.all('/player/characterslot/edit', async (req, res, next) => {
     delete cleaned.session_token;
     delete cleaned.sessionToken;
     delete cleaned.token;
-    delete cleaned.data;
+
+    const nextSlots = cleaned.slots !== undefined
+      ? cleaned.slots
+      : (cleaned.characterSlot !== undefined ? cleaned.characterSlot : cleaned);
 
     const update = {
-      characterSlot: cleaned.characterSlot !== undefined ? cleaned.characterSlot : cleaned,
+      characterSlot: nextSlots,
       lastOnline: new Date()
     };
     if (cleaned.role === 'survivor' || cleaned.role === 'hunter') {
