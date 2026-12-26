@@ -2,20 +2,38 @@ const mongoose = require('mongoose');
 
 /**
  * Schema for storing serverinfo in MongoDB.
- * Uses strict: false on metadata so extra game-specific fields from FModel
- * (e.g. region, maintenance, version flags) can be stored cleanly.
+ * Uses strict: false so existing HSHO-PrivateServer.serverinfo documents
+ * (correctversion, serverVersion, ServerDevVersion, IsOnline, IsDevOnline)
+ * work seamlessly alongside optional metadata fields.
  */
 const serverInfoSchema = new mongoose.Schema(
   {
+    correctversion: {
+      type: Boolean,
+      default: true
+    },
+    serverVersion: {
+      type: String,
+      default: '1.0.6.0'
+    },
+    ServerDevVersion: {
+      type: String,
+      default: '0.0.0.1'
+    },
+    IsOnline: {
+      type: Boolean,
+      default: true
+    },
+    IsDevOnline: {
+      type: Boolean,
+      default: false
+    },
     serverId: {
       type: String,
-      required: true,
-      unique: true,
       trim: true
     },
     name: {
       type: String,
-      required: true,
       trim: true
     },
     region: {
@@ -38,7 +56,7 @@ const serverInfoSchema = new mongoose.Schema(
     },
     version: {
       type: String,
-      default: '1.0.0'
+      default: '1.0.6.0'
     },
     maxPlayers: {
       type: Number,
@@ -55,7 +73,8 @@ const serverInfoSchema = new mongoose.Schema(
   },
   {
     collection: 'serverinfo',
-    timestamps: true
+    timestamps: true,
+    strict: false
   }
 );
 

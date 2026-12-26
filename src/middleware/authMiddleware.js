@@ -30,10 +30,27 @@ function extractSessionToken(req) {
   }
   return (
     req.header('x-session-token') ||
-    (req.body && req.body.session_token) ||
-    (req.query && req.query.session_token) ||
+    req.header('session_token') ||
+    (req.body && (req.body.session_token || req.body.sessionToken)) ||
+    (req.query && (req.query.session_token || req.query.sessionToken)) ||
     null
   );
+}
+
+async function resolvePlayerByToken(req) {
+  const token = extractSessionToken(req);
+  if (!token) return { error: 'AUTH_TOKEN_MISSING', message: 'Missing session_token.' };
+
+  const player = await Player.findOne({
+    $or: [{ session_token: token }, { sessionToken: token }]
+  });
+  if (!player) return { error: 'AUTH_TOKEN_INVALID', message: 'Invalid session_token.' };
+
+  if (player.sessionExpiresAt && player.sessionExpiresAt.getTime() <= Date.now()) {
+    return { error: 'AUTH_TOKEN_EXPIRED', message: 'session_token has expired.' };
+  }
+
+  return { player, token };
 }
 
 async function requireSessionToken(req, res, next) {
@@ -42,25 +59,22 @@ async function requireSessionToken(req, res, next) {
       return sendError(res, 'Database is not connected. Check MONGODB_URI in your environment.', 503);
     }
 
-    const token = extractSessionToken(req);
-    if (!token) {
-      return sendError(res, 'Missing session_token.', 401, { errorCode: 'AUTH_TOKEN_MISSING' });
+    const result = await resolvePlayerByToken(req);
+    if (!result.player) {
+      return sendError(res, result.message, 401, { errorCode: result.error });
     }
 
-    const player = await Player.findOne({ sessionToken: token });
-    if (!player) {
-      return sendError(res, 'Invalid session_token.', 401, { errorCode: 'AUTH_TOKEN_INVALID' });
-    }
-
-    if (!player.sessionExpiresAt || player.sessionExpiresAt.getTime() <= Date.now()) {
-      return sendError(res, 'session_token has expired.', 401, { errorCode: 'AUTH_TOKEN_EXPIRED' });
-    }
-
-    req.player = player;
+    req.player = result.player;
     next();
   } catch (err) {
     next(err);
   }
 }
 
-module.exports = { requireAdminKey, requireDB, requireSessionToken, extractSessionToken };
+module.exports = {
+  requireAdminKey,
+  requireDB,
+  requireSessionToken,
+  extractSessionToken,
+  resolvePlayerByToken
+};

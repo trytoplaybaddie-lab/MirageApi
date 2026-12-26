@@ -15,6 +15,8 @@ const authRoutes = require('./src/routes/authRoutes');
 const matchmakingRoutes = require('./src/routes/matchmakingRoutes');
 const inventoryRoutes = require('./src/routes/inventoryRoutes');
 const playerRoutes = require('./src/routes/playerRoutes');
+const liveRoutes = require('./src/routes/liveRoutes');
+const logApiRoutes = require('./src/routes/logApiRoutes');
 const gameDataController = require('./src/controllers/gameDataController');
 
 const app = express();
@@ -69,6 +71,10 @@ app.use('/api/matchmaking', matchmakingRoutes);
 app.use('/api/inventory', inventoryRoutes);
 app.use('/api/player', playerRoutes);
 app.get('/api/getall', gameDataController.getAll);
+
+// Game client compatibility routes (forwarded by HSHO:Mirage launcher)
+app.use('/live', liveRoutes);
+app.use('/logapi', logApiRoutes);
 
 // 404 and Error Handlers
 app.use(notFoundHandler);
