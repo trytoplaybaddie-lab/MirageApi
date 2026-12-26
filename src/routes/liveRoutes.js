@@ -288,8 +288,17 @@ router.all('/player/skins/get', (_req, res) => {
   return res.json({ status: 1, count: list.length, data: list });
 });
 router.all('/player/curserelic/get', (_req, res) => {
-  const list = inventoryService.getItemsByCategory('curserelic');
-  return res.json({ status: 1, count: list.length, data: list });
+  const inv = inventoryAll.getInventoryAll();
+  const items = Array.isArray(inv.items) ? inv.items : [];
+  const data = items
+    .filter((id) => id.startsWith('Curse_') || id.startsWith('Relic_'))
+    .map((id) => ({
+      ShortCode: id,
+      Level: 4,
+      MaxDurability: 20,
+      CurrentDurability: 20
+    }));
+  return res.json({ status: 1, error: null, data });
 });
 router.all('/player/perks/get', (_req, res) => {
   const perks = readStaticJson('exprk/perks.json', []);
