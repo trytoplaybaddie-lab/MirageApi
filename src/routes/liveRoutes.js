@@ -1192,7 +1192,97 @@ router.all('/immortal/player/get', async (req, res) => {
 router.all('/immortal/player/getmatch', (_req, res) => res.json({ status: 1, data: null }));
 router.all('/immortal/get', (_req, res) => res.json({ status: 1, data: {} }));
 router.all('/bonus/api/get_bonus_data', (_req, res) => res.json({ status: 1, data: {} }));
-router.all('/mailbox/get', (_req, res) => res.json({ status: 1, data: [] }));
+// ---------- MAILBOX (WELCOME GIFT: 5,000 COIN / AMULET / AMETHYST) ----------
+const WELCOME_MAIL_ID = 'mirage_welcome_5000_v1';
+
+function buildMailboxItems(claimedIds = []) {
+  const claimedSet = new Set(Array.isArray(claimedIds) ? claimedIds : []);
+  const mails = [
+    {
+      _id: WELCOME_MAIL_ID,
+      id: WELCOME_MAIL_ID,
+      mailId: WELCOME_MAIL_ID,
+      title: 'Welcome Gift - HSHO:Mirage',
+      subject: 'Welcome Gift - HSHO:Mirage',
+      message: 'Thank you for playing HSHO:Mirage! Claim 5,000 Coin, 5,000 Amulet, and 5,000 Amethyst.',
+      body: 'Thank you for playing HSHO:Mirage! Claim 5,000 Coin, 5,000 Amulet, and 5,000 Amethyst.',
+      sender: 'HSHO:Mirage',
+      isRead: claimedSet.has(WELCOME_MAIL_ID),
+      isClaimed: claimedSet.has(WELCOME_MAIL_ID),
+      claimed: claimedSet.has(WELCOME_MAIL_ID),
+      createdAt: '2026-01-01T00:00:00.000Z',
+      expiredAt: '2030-01-01T00:00:00.000Z',
+      rewards: [
+        { shortCode: 'Coin', itemId: 'Coin', type: 'currency', amount: 5000 },
+        { shortCode: 'Amulet', itemId: 'Amulet', type: 'currency', amount: 5000 },
+        { shortCode: 'Amethyst', itemId: 'Amethyst', type: 'currency', amount: 5000 }
+      ],
+      items: [
+        { shortCode: 'Coin', amount: 5000 },
+        { shortCode: 'Amulet', amount: 5000 },
+        { shortCode: 'Amethyst', amount: 5000 }
+      ],
+      currencyRewards: {
+        Coin: 5000,
+        Gem: 5000,
+        Token: 5000,
+        coin: 5000,
+        amethyst: 5000,
+        amulet: 5000
+      }
+    }
+  ];
+  return mails.filter((m) => !claimedSet.has(m.id));
+}
+
+router.all('/mailbox/get', async (req, res) => {
+  let claimedIds = [];
+  if (getDBStatus().connected) {
+    const resolved = await resolvePlayerByToken(req);
+    if (resolved.player && Array.isArray(resolved.player.claimedMailIds)) {
+      claimedIds = resolved.player.claimedMailIds;
+    }
+  }
+  const mails = buildMailboxItems(claimedIds);
+  return res.json({ status: 1, error: null, data: mails, mails });
+});
+
+async function handleMailboxClaim(req, res) {
+  const player = await getPlayerFromRequest(req, res);
+  if (!player) return;
+
+  const claimedIds = Array.isArray(player.claimedMailIds) ? player.claimedMailIds : [];
+  if (claimedIds.includes(WELCOME_MAIL_ID)) {
+    const balance = currencyService.buildBalanceObject(player);
+    return res.json({ status: 1, error: null, message: 'already claimed', ...balance, data: { claimed: true, ...balance } });
+  }
+
+  const updated = await Player.findOneAndUpdate(
+    { steamId: player.steamId },
+    {
+      $inc: { coin: 5000, amulet: 5000, amethyst: 5000 },
+      $addToSet: { claimedMailIds: WELCOME_MAIL_ID },
+      $set: { lastOnline: new Date() }
+    },
+    { new: true }
+  ).lean();
+
+  const balance = currencyService.buildBalanceObject(updated || player);
+  return res.json({
+    status: 1,
+    error: null,
+    message: 'Claimed 5,000 Coin, 5,000 Amulet, and 5,000 Amethyst.',
+    ...balance,
+    rewards: [
+      { shortCode: 'Coin', amount: 5000 },
+      { shortCode: 'Amulet', amount: 5000 },
+      { shortCode: 'Amethyst', amount: 5000 }
+    ],
+    data: { claimed: true, ...balance }
+  });
+}
+
+router.all(['/mailbox/claim', '/mailbox/claimall'], handleMailboxClaim);
 
 // Extended HSHO subsystem routes
 router.use(liveExtendedRoutes);
