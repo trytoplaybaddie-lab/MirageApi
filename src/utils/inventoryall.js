@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 
 const INVENTORY_DIR = path.join(__dirname, '..', '..', 'data', 'static', 'inventory');
+const BUNDLE_PATH = path.join(INVENTORY_DIR, 'inventory-bundle.json');
 const CATALOG_PATH = path.join(INVENTORY_DIR, 'catalog.json');
 const DEFAULT_SKINS_PATH = path.join(INVENTORY_DIR, 'default-skins.json');
 
@@ -92,7 +93,8 @@ function classifyCategory(item) {
 }
 
 function rebuildCacheIfNeeded() {
-  if (!fs.existsSync(CATALOG_PATH)) {
+  const sourcePath = fs.existsSync(BUNDLE_PATH) ? BUNDLE_PATH : CATALOG_PATH;
+  if (!fs.existsSync(sourcePath)) {
     _cachedArrays = {
       devAccount: false,
       characters: [],
@@ -116,13 +118,12 @@ function rebuildCacheIfNeeded() {
     return;
   }
 
-  const stat = fs.statSync(CATALOG_PATH);
+  const stat = fs.statSync(sourcePath);
   if (_cachedArrays && stat.mtimeMs === _cachedCatalogMtime) {
     return;
   }
 
-  const raw = JSON.parse(fs.readFileSync(CATALOG_PATH, 'utf8'));
-  const catalog = Array.isArray(raw) ? raw : [];
+  const parsed = JSON.parse(fs.readFileSync(sourcePath, 'utf8'));
   const defaultSkins = loadDefaultSkins();
   const defaultQty = getDefaultConsumableQty();
 
@@ -144,12 +145,22 @@ function rebuildCacheIfNeeded() {
     items: new Set()
   };
 
-  for (const entry of catalog) {
-    const id = String(entry.id || entry.itemId || '').trim();
-    if (!id) continue;
-    const bucket = classifyCategory(entry);
-    if (seen[bucket]) {
-      seen[bucket].add(id);
+  if (parsed && parsed.categories && typeof parsed.categories === 'object') {
+    for (const [bucket, list] of Object.entries(parsed.categories)) {
+      if (!seen[bucket] || !Array.isArray(list)) continue;
+      for (const id of list) {
+        if (id) seen[bucket].add(String(id).trim());
+      }
+    }
+  } else {
+    const catalog = Array.isArray(parsed) ? parsed : [];
+    for (const entry of catalog) {
+      const id = String(entry.id || entry.itemId || '').trim();
+      if (!id) continue;
+      const bucket = classifyCategory(entry);
+      if (seen[bucket]) {
+        seen[bucket].add(id);
+      }
     }
   }
 
