@@ -4,23 +4,14 @@ const path = require('path');
 const Player = require('../models/Player');
 const ServerInfo = require('../models/ServerInfo');
 const { getDBStatus } = require('../config/db');
-const { isFreeAllEnabled, loadCatalog } = require('./inventoryService');
+const { isFreeAllEnabled } = require('./inventoryService');
+const inventoryAll = require('../utils/inventoryall');
 
 const DEFAULT_SKINS_PATH = path.join(__dirname, '..', '..', 'data', 'static', 'inventory', 'default-skins.json');
 let _cachedDefaultSkins = null;
 
 function loadDefaultSkins() {
-  if (_cachedDefaultSkins) return _cachedDefaultSkins;
-  try {
-    if (fs.existsSync(DEFAULT_SKINS_PATH)) {
-      _cachedDefaultSkins = JSON.parse(fs.readFileSync(DEFAULT_SKINS_PATH, 'utf8'));
-      return _cachedDefaultSkins;
-    }
-  } catch (err) {
-    console.warn('[Auth] Could not load default-skins.json:', err.message);
-  }
-  _cachedDefaultSkins = {};
-  return _cachedDefaultSkins;
+  return inventoryAll.loadDefaultSkins();
 }
 
 function getSessionTTLMs() {
@@ -91,73 +82,7 @@ function extractSteamId(payload = {}, headers = {}) {
  * Uses ONLY Mirage's own catalog.json and default-skins.json extracted from Mirage storage.
  */
 function buildInventoryArraysFromCatalog() {
-  const catalog = loadCatalog();
-  const defaultSkins = loadDefaultSkins();
-  const defaultQty = Number.parseInt(process.env.FREE_CONSUMABLE_QUANTITY || '999', 10) || 999;
-
-  const state = {
-    devAccount: false,
-    characters: [],
-    items: [],
-    itemCounts: [],
-    skins: [],
-    perks: [],
-    profiles: [],
-    stickers: [],
-    heads: [],
-    backs: [],
-    costumes: [],
-    rituals: [],
-    cosmeticconsume: [],
-    bundles: [],
-    poses: [],
-    effects: []
-  };
-
-  for (const item of catalog) {
-    const id = item.itemId;
-    switch (item.category) {
-      case 'character': state.characters.push(id); break;
-      case 'skin': state.skins.push(id); break;
-      case 'perk_active':
-      case 'perk_passive': state.perks.push(id); break;
-      case 'profile': state.profiles.push(id); break;
-      case 'sticker': state.stickers.push(id); break;
-      case 'head': state.heads.push(id); break;
-      case 'back': state.backs.push(id); break;
-      case 'costume': state.costumes.push(id); break;
-      case 'ritual': state.rituals.push(id); break;
-      case 'cosmetic': state.cosmeticconsume.push(id); break;
-      case 'bundle': state.bundles.push(id); break;
-      case 'pose': state.poses.push(id); break;
-      case 'effect': state.effects.push(id); break;
-      case 'consumable':
-      case 'offering':
-      case 'talisman':
-      case 'curserelic':
-        state.items.push(id);
-        state.itemCounts.push(defaultQty);
-        break;
-      default:
-        break;
-    }
-  }
-
-  // Guarantee every character's default skin exists in inventory.skins
-  const skinSet = new Set(state.skins);
-  for (const skinId of Object.values(defaultSkins)) {
-    if (skinId && !skinSet.has(skinId)) {
-      skinSet.add(skinId);
-      state.skins.push(skinId);
-    }
-  }
-
-  // Guarantee default profile exists
-  if (!state.profiles.includes('Profile_Default')) {
-    state.profiles.unshift('Profile_Default');
-  }
-
-  return state;
+  return inventoryAll.getInventoryAll();
 }
 
 function buildDefaultCharacterSlot() {

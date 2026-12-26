@@ -6,6 +6,7 @@ const ServerInfo = require('../models/ServerInfo');
 const { getDBStatus } = require('../config/db');
 const authService = require('../services/authService');
 const inventoryService = require('../services/inventoryService');
+const inventoryAll = require('../utils/inventoryall');
 const currencyService = require('../services/currencyService');
 const saveDataService = require('../services/saveDataService');
 const matchmakingService = require('../services/matchmakingService');
@@ -134,7 +135,7 @@ function buildCompactInventoryByCategory() {
 // Original Mirage API inventory/getAll returning string arrays per category + MongoDB currencies
 // (matching HSURGameInstance::RefreshInventoryCharacters -> GetStringArrayField)
 router.all('/player/inventory/getAll', async (req, res) => {
-  const state = authService.buildInventoryArraysFromCatalog();
+  const state = inventoryAll.getInventoryAll();
   let coin = 5000;
   let amethyst = 5000;
   let amulet = 5000;
