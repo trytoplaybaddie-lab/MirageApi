@@ -201,6 +201,7 @@ router.all('/player/inventory/getAll', async (req, res) => {
   const flatItems = catalog.map((i) => ({
     id: i.itemId,
     itemId: i.itemId,
+    shortCode: i.itemId,
     category: i.category,
     quantity: i.category === 'consumable' || i.category === 'offering' || i.category === 'ritual' ? defaultQty : 1,
     owned: true,
@@ -244,8 +245,11 @@ function handleListAllItems(_req, res) {
   const compactList = catalog.map((i) => ({
     id: i.itemId,
     itemId: i.itemId,
+    shortCode: i.itemId,
     category: i.category,
     price: 0,
+    currencyCosts: { COIN: 0, GEM: 0, TOKEN: 0 },
+    tags: inferTagsForItem(i.itemId, i.category),
     unlocked: true
   }));
   return res.status(200).json({
@@ -514,25 +518,86 @@ router.all('/player/gethan', async (req, res) => {
   });
 });
 
-// ---------- STORE, GHOSTMARKET & PRODUCT LISTING (FAST, FREE) ----------
+// ---------- STORE, GHOSTMARKET & PRODUCT LISTING (REAL TAG FILTER + SHORTCODE) ----------
+
+function inferTagsForItem(itemId, category) {
+  const id = String(itemId || '');
+  const tags = [String(category || 'item').toLowerCase()];
+  if (id.includes('Hunter_') || id.includes('_Hun_') || id.includes('Warden')) tags.push('hunter', 'warden');
+  if (id.includes('Survivor_') || id.includes('_Sur_') || id.includes('Visitor')) tags.push('survivor', 'visitor');
+  if (category === 'character') tags.push('character');
+  if (category === 'skin' || category === 'costume') tags.push('skin', 'costume');
+  if (category === 'effect') tags.push('effect', 'summon');
+  if (category === 'perk_active' || category === 'perk_passive') tags.push('perk');
+  if (category === 'bundle') tags.push('bundle');
+  return [...new Set(tags)];
+}
+
+function buildVirtualGood(itemId, category) {
+  return {
+    id: itemId,
+    itemId,
+    shortCode: itemId,
+    name: itemId,
+    description: '',
+    category,
+    type: category,
+    tags: inferTagsForItem(itemId, category),
+    price: 0,
+    currency: 'COIN',
+    currencyCosts: { COIN: 0, GEM: 0, TOKEN: 0 },
+    isFree: true,
+    unlocked: true,
+    owned: true,
+    maxQuantity: 1,
+    propertySet: { itemId, category, isFree: true }
+  };
+}
+
+function getAllStoreProducts(filterTags = null) {
+  const raw = inventoryService.loadCatalog();
+  // Include characters, skins, bundles, effects, perks, costumes for full store/filter coverage
+  const storeCats = new Set(['character', 'bundle', 'effect', 'skin', 'costume', 'perk_active', 'perk_passive']);
+  const selected = raw.filter((i) => storeCats.has(i.category));
+  let products = selected.map((i) => buildVirtualGood(i.itemId, i.category));
+
+  if (Array.isArray(filterTags) && filterTags.length > 0) {
+    const wanted = filterTags.map((t) => String(t).toLowerCase()).filter((t) => t && t !== 'all');
+    if (wanted.length > 0) {
+      products = products.filter((p) => wanted.every((w) => p.tags.includes(w)));
+    }
+  }
+  return products.slice(0, 300);
+}
 
 router.all('/store/list', (_req, res) => {
-  const items = readStaticJson('store/store.json', []);
-  return res.json({ status: 1, error: null, store: items, products: items, data: items });
+  const products = getAllStoreProducts();
+  return res.json({ status: 1, error: null, store: products, products, virtualGoods: products, data: products });
 });
 
 router.all('/productlisting/list', (_req, res) => {
-  const items = readStaticJson('store/store.json', []);
-  return res.json({ status: 1, error: null, products: items, list: items, data: items });
+  const products = getAllStoreProducts();
+  return res.json({ status: 1, error: null, products, list: products, virtualGoods: products, data: products });
 });
 
 router.all('/store/ghostmarket/list', (_req, res) => {
-  const items = readStaticJson('store/store.json', []);
-  return res.json({ status: 1, error: null, store: items, items, data: items });
+  const products = getAllStoreProducts();
+  return res.json({ status: 1, error: null, store: products, products, items: products, data: products });
 });
 
-router.all('/store/productlisting/list/tag', (_req, res) => {
-  return res.json({ status: 1, data: ['all', 'character', 'skin', 'costume', 'bundle', 'free'] });
+// REAL tag filtering! The game sends { tags: ["character", "hunter"] } or { tags: ["effect", "hunter"] }
+router.all('/store/productlisting/list/tag', (req, res) => {
+  const tags = (req.body && Array.isArray(req.body.tags)) ? req.body.tags : [];
+  const filtered = getAllStoreProducts(tags);
+  return res.json({
+    status: 1,
+    error: null,
+    tags,
+    products: filtered,
+    list: filtered,
+    virtualGoods: filtered,
+    data: filtered
+  });
 });
 
 router.all('/store/buy', (req, res) => {
