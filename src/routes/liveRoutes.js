@@ -1433,102 +1433,268 @@ router.all('/notification/api/messages', async (req, res) => {
     text
   });
 });
-// ---------- MAILBOX (WELCOME GIFT: 5,000 COIN / AMULET / AMETHYST) ----------
+// ---------- MAILBOX (MATCHES HSHO Widget_Mailbox_Object / Widget_Mailbox_Popup / E_MaiBox_PayloadType) ----------
 const WELCOME_MAIL_ID = 'mirage_welcome_5000_v1';
 
-function buildMailboxItems(claimedIds = []) {
-  const claimedSet = new Set(Array.isArray(claimedIds) ? claimedIds : []);
-  const mails = [
-    {
-      _id: WELCOME_MAIL_ID,
-      id: WELCOME_MAIL_ID,
-      mailId: WELCOME_MAIL_ID,
-      title: 'Welcome Gift - HSHO:Mirage',
-      subject: 'Welcome Gift - HSHO:Mirage',
-      message: 'Thank you for playing HSHO:Mirage! Claim 5,000 Coin, 5,000 Amulet, and 5,000 Amethyst.',
-      body: 'Thank you for playing HSHO:Mirage! Claim 5,000 Coin, 5,000 Amulet, and 5,000 Amethyst.',
-      sender: 'HSHO:Mirage',
-      isRead: claimedSet.has(WELCOME_MAIL_ID),
-      isClaimed: claimedSet.has(WELCOME_MAIL_ID),
-      claimed: claimedSet.has(WELCOME_MAIL_ID),
-      createdAt: '2026-01-01T00:00:00.000Z',
-      expiredAt: '2030-01-01T00:00:00.000Z',
-      rewards: [
-        { shortCode: 'Coin', itemId: 'Coin', type: 'currency', amount: 5000 },
-        { shortCode: 'Amulet', itemId: 'Amulet', type: 'currency', amount: 5000 },
-        { shortCode: 'Amethyst', itemId: 'Amethyst', type: 'currency', amount: 5000 }
-      ],
-      items: [
-        { shortCode: 'Coin', ItemCode: 'Coin', amount: 5000, Amount: 5000 },
-        { shortCode: 'Amulet', ItemCode: 'Amulet', amount: 5000, Amount: 5000 },
-        { shortCode: 'Amethyst', ItemCode: 'Amethyst', amount: 5000, Amount: 5000 }
-      ],
-      payload: [
-        { ItemCode: 'Coin', Amount: 5000 },
-        { ItemCode: 'Amulet', Amount: 5000 },
-        { ItemCode: 'Amethyst', Amount: 5000 }
-      ],
-      currencyRewards: {
-        Coin: 5000,
-        Gem: 5000,
-        Token: 5000,
-        coin: 5000,
-        amethyst: 5000,
-        amulet: 5000
+const MAIL_CATALOG = [
+  {
+    _id: WELCOME_MAIL_ID,
+    type: 3, // E_MaiBox_PayloadType::Item
+    updatedAt: '2026-12-26T00:00:00.000Z',
+    createdAt: '2026-12-26T00:00:00.000Z',
+    expiredAt: '2030-01-01T00:00:00.000Z',
+    message: [
+      {
+        lang: 'en',
+        title: 'Welcome Gift - HSHO:Mirage',
+        description: 'Thank you for playing HSHO:Mirage! Claim 5,000 Coin, 5,000 Amulet, and 5,000 Amethyst.'
+      },
+      {
+        lang: 'th',
+        title: 'ของขวัญต้อนรับ - HSHO:Mirage',
+        description: 'ขอบคุณที่เล่น HSHO:Mirage! กดรับ 5,000 Coin, 5,000 Amulet และ 5,000 Amethyst ได้เลย'
       }
-    }
-  ];
-  return mails.filter((m) => !claimedSet.has(m.id));
+    ],
+    items: [
+      { itemCode: 'Coin', amount: 5000 },
+      { itemCode: 'Amulet', amount: 5000 },
+      { itemCode: 'Amethyst', amount: 5000 }
+    ]
+  }
+];
+
+function getMailStateSets(player) {
+  return {
+    claimed: new Set(Array.isArray(player?.claimedMailIds) ? player.claimedMailIds : []),
+    read: new Set(Array.isArray(player?.readMailIds) ? player.readMailIds : []),
+    deleted: new Set(Array.isArray(player?.deletedMailIds) ? player.deletedMailIds : [])
+  };
 }
 
-router.all('/mailbox/get', async (req, res) => {
-  let claimedIds = [];
-  if (getDBStatus().connected) {
-    const resolved = await resolvePlayerByToken(req);
-    if (resolved.player && Array.isArray(resolved.player.claimedMailIds)) {
-      claimedIds = resolved.player.claimedMailIds;
+function buildMailboxItems(player) {
+  const { claimed, read, deleted } = getMailStateSets(player);
+  return MAIL_CATALOG
+    .filter((mail) => !deleted.has(mail._id))
+    .map((mail) => {
+      const isClaim = claimed.has(mail._id);
+      const isRead = read.has(mail._id) || isClaim;
+      return {
+        _id: mail._id,
+        id: mail._id,
+        mailId: mail._id,
+        type: mail.type,
+        isRead,
+        updatedAt: mail.updatedAt,
+        createdAt: mail.createdAt,
+        expiredAt: mail.expiredAt,
+        message: mail.message,
+        getItem: {
+          isClaim,
+          payload: {
+            items: mail.items.map((it) => ({
+              itemCode: it.itemCode,
+              amount: it.amount
+            }))
+          }
+        }
+      };
+    });
+}
+
+function getMailIdFromRequest(req) {
+  const body = req.body || {};
+  const query = req.query || {};
+  return String(
+    body.mailId || body.mail_id || body.id || body._id ||
+    query.mailId || query.mail_id || query.id || query._id || ''
+  ).trim();
+}
+
+function computeMailRewardInc(mails) {
+  const inc = {};
+  const rewards = [];
+  for (const mail of mails) {
+    for (const it of mail.items) {
+      const code = String(it.itemCode || '').toLowerCase();
+      const amount = Math.max(0, Number(it.amount) || 0);
+      if (amount <= 0) continue;
+      if (code === 'coin' || code === 'bullet' || code === 'soul' || code === 'blood') {
+        inc.coin = (inc.coin || 0) + amount;
+      } else if (code === 'amulet' || code === 'token') {
+        inc.amulet = (inc.amulet || 0) + amount;
+      } else if (code === 'amethyst' || code === 'gem') {
+        inc.amethyst = (inc.amethyst || 0) + amount;
+      } else if (code === 'lootbox' || code === 'pot') {
+        inc.lootBoxAmount = (inc.lootBoxAmount || 0) + amount;
+      } else if (code === 'bulletamount') {
+        inc.bulletAmount = (inc.bulletAmount || 0) + amount;
+      }
+      rewards.push({ itemCode: it.itemCode, amount });
     }
   }
-  const mails = buildMailboxItems(claimedIds);
-  return res.json({ status: 1, error: null, data: mails, mails, mailList: mails, messages: mails });
+  return { inc, rewards };
+}
+
+router.all(['/mailbox/get', '/mailbox/list'], async (req, res) => {
+  let player = null;
+  if (getDBStatus().connected) {
+    const resolved = await resolvePlayerByToken(req);
+    player = resolved.player || null;
+  }
+  const mails = buildMailboxItems(player);
+  return res.json({ status: 1, error: null, data: mails, mails });
 });
 
-async function handleMailboxClaim(req, res) {
+router.all('/mailbox/read', async (req, res) => {
   const player = await getPlayerFromRequest(req, res);
   if (!player) return;
 
-  const claimedIds = Array.isArray(player.claimedMailIds) ? player.claimedMailIds : [];
-  if (claimedIds.includes(WELCOME_MAIL_ID)) {
+  const { deleted } = getMailStateSets(player);
+  const body = req.body || {};
+  const readType = body.readType ?? body.type ?? req.query?.readType ?? req.query?.type;
+  const targetId = getMailIdFromRequest(req);
+
+  const isAll =
+    readType === 0 || readType === '0' || String(readType).toLowerCase() === 'all' || !targetId;
+
+  const idsToRead = isAll
+    ? MAIL_CATALOG.filter((m) => !deleted.has(m._id)).map((m) => m._id)
+    : MAIL_CATALOG.filter((m) => m._id === targetId && !deleted.has(m._id)).map((m) => m._id);
+
+  let updated = player;
+  if (idsToRead.length > 0) {
+    updated = await Player.findOneAndUpdate(
+      { steamId: player.steamId },
+      {
+        $addToSet: { readMailIds: { $each: idsToRead } },
+        $set: { lastOnline: new Date() }
+      },
+      { new: true }
+    ).lean();
+  }
+
+  return res.json({
+    status: 1,
+    error: null,
+    data: buildMailboxItems(updated || player)
+  });
+});
+
+async function handleMailboxClaim(req, res, claimAll = false) {
+  const player = await getPlayerFromRequest(req, res);
+  if (!player) return;
+
+  const { claimed, deleted } = getMailStateSets(player);
+  const targetId = claimAll ? '' : getMailIdFromRequest(req);
+
+  const candidates = MAIL_CATALOG.filter((m) => {
+    if (deleted.has(m._id) || claimed.has(m._id)) return false;
+    if (targetId && m._id !== targetId) return false;
+    return true;
+  });
+
+  if (candidates.length === 0) {
     const balance = currencyService.buildBalanceObject(player);
-    return res.json({ status: 1, error: null, message: 'already claimed', ...balance, data: { claimed: true, ...balance } });
+    return res.json({
+      status: 1,
+      error: null,
+      message: 'No unclaimed rewards.',
+      ...balance,
+      data: {
+        claimed: true,
+        rewards: [],
+        mails: buildMailboxItems(player),
+        ...balance
+      }
+    });
+  }
+
+  const idsToClaim = candidates.map((m) => m._id);
+  const { inc, rewards } = computeMailRewardInc(candidates);
+  const update = {
+    $addToSet: {
+      claimedMailIds: { $each: idsToClaim },
+      readMailIds: { $each: idsToClaim }
+    },
+    $set: { lastOnline: new Date() }
+  };
+  if (Object.keys(inc).length > 0) {
+    update.$inc = inc;
   }
 
   const updated = await Player.findOneAndUpdate(
     { steamId: player.steamId },
-    {
-      $inc: { coin: 5000, amulet: 5000, amethyst: 5000 },
-      $addToSet: { claimedMailIds: WELCOME_MAIL_ID },
-      $set: { lastOnline: new Date() }
-    },
+    update,
     { new: true }
   ).lean();
 
-  const balance = currencyService.buildBalanceObject(updated || player);
+  const finalPlayer = updated || player;
+  const balance = currencyService.buildBalanceObject(finalPlayer);
   return res.json({
     status: 1,
     error: null,
-    message: 'Claimed 5,000 Coin, 5,000 Amulet, and 5,000 Amethyst.',
+    message: 'Rewards claimed.',
     ...balance,
-    rewards: [
-      { shortCode: 'Coin', amount: 5000 },
-      { shortCode: 'Amulet', amount: 5000 },
-      { shortCode: 'Amethyst', amount: 5000 }
-    ],
-    data: { claimed: true, ...balance }
+    rewards,
+    data: {
+      claimed: true,
+      claimedIds: idsToClaim,
+      rewards,
+      mails: buildMailboxItems(finalPlayer),
+      ...balance
+    }
   });
 }
 
-router.all(['/mailbox/claim', '/mailbox/claimall'], handleMailboxClaim);
+router.all('/mailbox/claim', (req, res) => handleMailboxClaim(req, res, false));
+router.all('/mailbox/claimall', (req, res) => handleMailboxClaim(req, res, true));
+
+router.all('/mailbox/delete', async (req, res) => {
+  const player = await getPlayerFromRequest(req, res);
+  if (!player) return;
+
+  const { claimed, read, deleted } = getMailStateSets(player);
+  const body = req.body || {};
+  const deleteTypeRaw = body.deleteType ?? body.type ?? req.query?.deleteType ?? req.query?.type;
+  const deleteType = String(deleteTypeRaw ?? '').toLowerCase();
+  const targetId = getMailIdFromRequest(req);
+
+  // E_MailBox_DeleteType: 0=All, 1=ID, 2=Readed, 3=UnReaded, 4=Claimed, 5=UnClaimed
+  const idsToDelete = MAIL_CATALOG
+    .filter((m) => !deleted.has(m._id))
+    .filter((m) => {
+      const isClaim = claimed.has(m._id);
+      const isRead = read.has(m._id) || isClaim;
+      if (deleteType === '0' || deleteType === 'all') return true;
+      if (deleteType === '1' || deleteType === 'id') return m._id === targetId;
+      if (deleteType === '2' || deleteType === 'readed' || deleteType === 'read') return isRead;
+      if (deleteType === '3' || deleteType === 'unreaded' || deleteType === 'unread') return !isRead;
+      if (deleteType === '4' || deleteType === 'claimed') return isClaim;
+      if (deleteType === '5' || deleteType === 'unclaimed') return !isClaim;
+      if (targetId) return m._id === targetId;
+      return isRead;
+    })
+    .map((m) => m._id);
+
+  let updated = player;
+  if (idsToDelete.length > 0) {
+    updated = await Player.findOneAndUpdate(
+      { steamId: player.steamId },
+      {
+        $addToSet: { deletedMailIds: { $each: idsToDelete } },
+        $set: { lastOnline: new Date() }
+      },
+      { new: true }
+    ).lean();
+  }
+
+  return res.json({
+    status: 1,
+    error: null,
+    deletedIds: idsToDelete,
+    data: buildMailboxItems(updated || player)
+  });
+});
 
 // Extended HSHO subsystem routes
 router.use(liveExtendedRoutes);

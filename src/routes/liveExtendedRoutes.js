@@ -65,9 +65,6 @@ router.all(['/store/featured', '/store/bundle/list', '/store/detail', '/product/
 router.all(['/redeem', '/redeem/code', '/code/redeem', '/coupon/redeem'], (_req, res) => {
   return res.json({ status: 1, message: 'Code redeemed (all items already free).', data: {} });
 });
-router.all(['/mailbox/claim', '/mailbox/claimall', '/mailbox/read', '/mailbox/delete'], (_req, res) => {
-  return res.json({ status: 1, message: 'ok', data: {} });
-});
 
 // ---------- FRIENDS / PARTY / CUSTOM LOBBY / 4V4 / LEADERBOARD ----------
 router.all(['/friend/list', '/friends/list', '/friend/request/list', '/player/friend/list'], (_req, res) => {
