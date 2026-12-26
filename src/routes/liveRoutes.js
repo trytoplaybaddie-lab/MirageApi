@@ -681,6 +681,69 @@ router.all('/gacha/static/api/banner', (_req, res) => {
   return res.json({ status: 1, data: banners });
 });
 
+// POST /live/player/inventory/addItem
+router.post('/player/inventory/addItem', async (req, res, next) => {
+  try {
+    const player = await getPlayerFromRequest(req, res);
+    if (!player) return;
+
+    const { category = 'items', itemId, quantity = 1 } = req.body || {};
+    if (!itemId) {
+      return res.status(400).json({ status: 0, error: 'itemId is required' });
+    }
+    const safeQty = Math.max(Number(quantity) || 1, 1);
+    const field = `inventory.${String(category)}.${String(itemId)}`;
+    await Player.findOneAndUpdate(
+      { steamId: player.steamId },
+      { $inc: { [field]: safeQty }, $set: { lastOnline: new Date() } }
+    );
+    return res.json({ status: 1, error: null, data: { category, itemId, added: safeQty } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /live/player/inventory/removeItem
+router.post('/player/inventory/removeItem', async (req, res, next) => {
+  try {
+    const player = await getPlayerFromRequest(req, res);
+    if (!player) return;
+
+    const { category = 'items', itemId, quantity = 1 } = req.body || {};
+    if (!itemId) {
+      return res.status(400).json({ status: 0, error: 'itemId is required' });
+    }
+    const safeQty = Math.max(Number(quantity) || 1, 1);
+    const field = `inventory.${String(category)}.${String(itemId)}`;
+    await Player.findOneAndUpdate(
+      { steamId: player.steamId },
+      { $inc: { [field]: -safeQty }, $set: { lastOnline: new Date() } }
+    );
+    return res.json({ status: 1, error: null, data: { category, itemId, removed: safeQty } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /live/player/getban
+router.all('/player/getban', async (req, res) => {
+  const fallbackBan = {
+    isBanned: false,
+    reason: '',
+    until: null,
+    penaltyLevel: 0,
+    warnings: 0,
+    history: []
+  };
+  if (getDBStatus().connected) {
+    const resolved = await resolvePlayerByToken(req);
+    if (resolved.player && resolved.player.banStatus) {
+      return res.json({ status: 1, error: null, data: resolved.player.banStatus });
+    }
+  }
+  return res.json({ status: 1, error: null, data: fallbackBan });
+});
+
 // Greedy Pot / Lootbox Go stats (fixed HTTP 404 from api-requests.log)
 router.all(['/lootboxgo/api/stat', '/lootboxgo/api/get', '/lootboxgo/api/list'], (req, res) => {
   const shortCode = (req.query && req.query.loot_box_short_code) || 'Default_Gacha';
@@ -701,6 +764,36 @@ router.all(['/lootboxgo/api/stat', '/lootboxgo/api/get', '/lootboxgo/api/list'],
       }
     }
   });
+});
+
+// GET /live/lootboxgo/api/items?loot_box_short_code=Default_Gacha|Bullet_Gacha
+router.get('/lootboxgo/api/items', (req, res) => {
+  const shortCode = String((req.query && req.query.loot_box_short_code) || 'Default_Gacha');
+  const pool = inventoryService.loadCatalog();
+  const sample = pool
+    .filter((i) => i.category === 'skin' || i.category === 'costume' || i.category === 'head' || i.category === 'back')
+    .slice(0, 100)
+    .map((i) => ({ id: i.itemId, shortCode: i.itemId, category: i.category, rate: 1 }));
+  return res.json({
+    status: 1,
+    error: null,
+    loot_box_short_code: shortCode,
+    data: sample
+  });
+});
+
+// POST /live/lootboxgo/api/open (free random roll from own catalog)
+router.post('/lootboxgo/api/open', (req, res) => {
+  const count = Math.min(Math.max(Number((req.body && req.body.count) || 1), 1), 10);
+  const pool = inventoryService.loadCatalog().filter(
+    (i) => i.category === 'skin' || i.category === 'costume' || i.category === 'head' || i.category === 'back' || i.category === 'character'
+  );
+  const rewards = [];
+  for (let i = 0; i < count && pool.length > 0; i++) {
+    const picked = pool[Math.floor(Math.random() * pool.length)];
+    rewards.push({ id: picked.itemId, shortCode: picked.itemId, category: picked.category, quantity: 1, cost: 0 });
+  }
+  return res.json({ status: 1, error: null, cost: 0, rewards, data: rewards });
 });
 
 router.all('/gacha/roll', (req, res) => {
