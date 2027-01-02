@@ -1634,7 +1634,7 @@ router.all('/notification/api/messages', async (req, res) => {
   }
 
   const id = `mirage_broadcast_${version}_${lang}`;
-  return res.status(200).json({ id, text });
+  return res.status(200).json({ id, l: id, text });
 });
 // ---------- MAILBOX (MATCHES HSHO Widget_Mailbox_Object / Widget_Mailbox_Popup / E_MaiBox_PayloadType) ----------
 const WELCOME_MAIL_ID = 'mirage_welcome_5000_v1';
