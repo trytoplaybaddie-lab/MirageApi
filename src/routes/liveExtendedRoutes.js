@@ -65,25 +65,80 @@ router.all(['/store/featured', '/store/bundle/list', '/store/detail', '/product/
   const items = readStaticJson('store/store.json', []);
   return res.json({ status: 1, store: items, products: items, data: items });
 });
-router.all(['/redeem', '/redeem/code', '/code/redeem', '/coupon/redeem'], async (req, res, next) => {
+const REDEEM_PATHS = [
+  '/redeem',
+  '/redeem/code',
+  '/redeem/use',
+  '/redeem/claim',
+  '/redeem/api/redeem',
+  '/redeemcode',
+  '/redeemcode/use',
+  '/redeemcode/api/redeem',
+  '/code/redeem',
+  '/coupon/redeem',
+  '/store/redeem',
+  '/store/redeem/code',
+  '/store/redeemcode',
+  '/player/redeem',
+  '/player/redeem/code',
+  '/player/code/redeem',
+  '/horrorpass/redeem',
+  '/pass/redeem',
+  '/webinflu/redeem',
+  '/lootboxgo/api/redeem'
+];
+
+function extractRedeemCode(req) {
+  const b = (req.body && typeof req.body === 'object') ? req.body : {};
+  const q = (req.query && typeof req.query === 'object') ? req.query : {};
+  const keys = ['code', 'redeemCode', 'redeem_code', 'redeemcode', 'coupon', 'couponCode', 'giftCode', 'itemCode', 'key', 'serial', 'voucher', 'shortCode'];
+  for (const k of keys) {
+    if (b[k] !== undefined && String(b[k]).trim() !== '') return String(b[k]).trim();
+    if (q[k] !== undefined && String(q[k]).trim() !== '') return String(q[k]).trim();
+  }
+  return '';
+}
+
+router.all(REDEEM_PATHS, async (req, res, next) => {
   try {
-    const code = (req.body && (req.body.code || req.body.redeemCode || req.body.coupon)) ||
-      (req.query && (req.query.code || req.query.redeemCode)) || '';
+    const code = extractRedeemCode(req);
+    console.log(`[Redeem] ${req.method} ${req.originalUrl} | code="${code}" | bodyKeys=[${Object.keys(req.body || {}).join(',')}]`);
+
     if (!getDBStatus().connected) {
-      return res.status(503).json({ status: 0, error: 'Database unavailable, please try again.' });
+      return res.status(503).json({ status: 0, success: false, error: 'Database unavailable, please try again.' });
     }
     const resolved = await resolvePlayerByToken(req);
     if (!resolved.player) {
-      return res.status(401).json({ status: 0, error: 'Player authentication required.' });
+      return res.status(401).json({ status: 0, success: false, error: 'Player authentication required.' });
     }
     const result = await redeemService.redeemCodeForPlayer(resolved.player, code);
     if (!result.ok) {
-      return res.status(result.statusCode || 400).json({ status: 0, error: result.error });
+      console.warn(`[Redeem] Failed for "${code}": ${result.error}`);
+      return res.status(result.statusCode || 400).json({ status: 0, success: false, error: result.error, message: result.error });
     }
-    return res.json({
+
+    const itemAddResult = {};
+    if (result.rewards.coin > 0) itemAddResult.coin = result.rewards.coin;
+    if (result.rewards.amethyst > 0) itemAddResult.amethyst = result.rewards.amethyst;
+    if (result.rewards.amulet > 0) itemAddResult.amulet = result.rewards.amulet;
+    if (result.rewards.lootBoxAmount > 0) itemAddResult.Default_Gacha = result.rewards.lootBoxAmount;
+    if (result.rewards.bulletAmount > 0) itemAddResult.Bullet_Gacha = result.rewards.bulletAmount;
+    if (Array.isArray(result.rewards.items)) {
+      for (const it of result.rewards.items) {
+        if (it && it.shortCode) itemAddResult[it.shortCode] = (itemAddResult[it.shortCode] || 0) + (it.amount || 1);
+      }
+    }
+
+    return res.status(200).json({
       status: 1,
+      success: true,
+      error: null,
       message: `Redeemed ${result.code} successfully!`,
-      data: result
+      data: {
+        ...result,
+        itemAddResult,
+        items: itemAddResult
+      }
     });
   } catch (err) {
     next(err);
