@@ -1,6 +1,7 @@
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
+const Player = require('../models/Player');
 const inventoryService = require('../services/inventoryService');
 const matchmakingService = require('../services/matchmakingService');
 const redeemService = require('../services/redeemService');
@@ -66,6 +67,7 @@ router.all(['/store/featured', '/store/bundle/list', '/store/detail', '/product/
   return res.json({ status: 1, store: items, products: items, data: items });
 });
 const REDEEM_PATHS = [
+  '/ogilvy/activate',
   '/redeem',
   '/redeem/code',
   '/redeem/use',
@@ -107,11 +109,20 @@ router.all(REDEEM_PATHS, async (req, res, next) => {
     if (!getDBStatus().connected) {
       return res.status(503).json({ status: 0, success: false, error: 'Database unavailable, please try again.' });
     }
+    let player = null;
     const resolved = await resolvePlayerByToken(req);
-    if (!resolved.player) {
+    if (resolved.player) {
+      player = resolved.player;
+    } else {
+      const pid = String((req.body && (req.body.player_id || req.body.playerId || req.body.steamId)) || '').trim();
+      if (pid) {
+        player = await Player.findOne({ $or: [{ steamId: pid }, { playerId: pid }] }).lean();
+      }
+    }
+    if (!player) {
       return res.status(401).json({ status: 0, success: false, error: 'Player authentication required.' });
     }
-    const result = await redeemService.redeemCodeForPlayer(resolved.player, code);
+    const result = await redeemService.redeemCodeForPlayer(player, code);
     if (!result.ok) {
       console.warn(`[Redeem] Failed for "${code}": ${result.error}`);
       return res.status(result.statusCode || 400).json({ status: 0, success: false, error: result.error, message: result.error });
