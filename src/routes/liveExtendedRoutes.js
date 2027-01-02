@@ -3,6 +3,9 @@ const fs = require('fs');
 const path = require('path');
 const inventoryService = require('../services/inventoryService');
 const matchmakingService = require('../services/matchmakingService');
+const redeemService = require('../services/redeemService');
+const { resolvePlayerByToken } = require('../middleware/authMiddleware');
+const { getDBStatus } = require('../config/db');
 
 const router = express.Router();
 const STATIC_DIR = path.join(__dirname, '..', '..', 'data', 'static');
@@ -62,8 +65,29 @@ router.all(['/store/featured', '/store/bundle/list', '/store/detail', '/product/
   const items = readStaticJson('store/store.json', []);
   return res.json({ status: 1, store: items, products: items, data: items });
 });
-router.all(['/redeem', '/redeem/code', '/code/redeem', '/coupon/redeem'], (_req, res) => {
-  return res.json({ status: 1, message: 'Code redeemed (all items already free).', data: {} });
+router.all(['/redeem', '/redeem/code', '/code/redeem', '/coupon/redeem'], async (req, res, next) => {
+  try {
+    const code = (req.body && (req.body.code || req.body.redeemCode || req.body.coupon)) ||
+      (req.query && (req.query.code || req.query.redeemCode)) || '';
+    if (!getDBStatus().connected) {
+      return res.status(503).json({ status: 0, error: 'Database unavailable, please try again.' });
+    }
+    const resolved = await resolvePlayerByToken(req);
+    if (!resolved.player) {
+      return res.status(401).json({ status: 0, error: 'Player authentication required.' });
+    }
+    const result = await redeemService.redeemCodeForPlayer(resolved.player, code);
+    if (!result.ok) {
+      return res.status(result.statusCode || 400).json({ status: 0, error: result.error });
+    }
+    return res.json({
+      status: 1,
+      message: `Redeemed ${result.code} successfully!`,
+      data: result
+    });
+  } catch (err) {
+    next(err);
+  }
 });
 
 // ---------- FRIENDS / PARTY / CUSTOM LOBBY / 4V4 / LEADERBOARD ----------

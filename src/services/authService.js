@@ -6,6 +6,7 @@ const ServerInfo = require('../models/ServerInfo');
 const { getDBStatus } = require('../config/db');
 const { isFreeAllEnabled } = require('./inventoryService');
 const inventoryAll = require('../utils/inventoryall');
+const { buildMaxCharacterLevelData } = require('./levelService');
 
 const DEFAULT_SKINS_PATH = path.join(__dirname, '..', '..', 'data', 'static', 'inventory', 'default-skins.json');
 let _cachedDefaultSkins = null;
@@ -138,7 +139,7 @@ function buildInventoryArraysFromCatalog() {
 
 function buildHunterSlotEntry(character, defaultSkins) {
   return {
-    level_data: { level: 0, currenctExp: 0, totalExp: 0, nextLevelExp: 300 },
+    level_data: buildMaxCharacterLevelData(),
     character,
     perkPassive: ['None', 'None', 'None'],
     cosmetic_hat: 'None',
@@ -180,7 +181,7 @@ function buildHunterSlotEntry(character, defaultSkins) {
 
 function buildSurvivorSlotEntry(character, defaultSkins) {
   return {
-    level_data: { level: 0, currenctExp: 0, totalExp: 0, nextLevelExp: 300 },
+    level_data: buildMaxCharacterLevelData(),
     character,
     perkPassive: ['None', 'None', 'None'],
     cosmetic_hat: 'None',
@@ -253,6 +254,7 @@ function ensureDefaultSkinsOnSlots(slots = {}) {
         : buildSurvivorSlotEntry(slot.character, defaultSkins);
       const defaultSkin = defaultSkins[slot.character];
       const merged = { ...template, ...slot };
+      merged.level_data = buildMaxCharacterLevelData();
       if (defaultSkin && (!merged.cosmetic_cloth || merged.cosmetic_cloth === 'None')) {
         merged.cosmetic_cloth = defaultSkin;
       }

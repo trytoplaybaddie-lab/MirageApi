@@ -3,14 +3,17 @@ const express = require('express');
 const cors = require('cors');
 const path = require('path');
 const mongoose = require('mongoose');
-const { connectDB } = require('./src/config/db');
+const { connectDB, clearReconnectTimer } = require('./src/config/db');
 const { healthCheck } = require('./src/Health');
 const {
+  rateLimiter,
+  gzipJsonResponse,
   requestLogger,
   notFoundHandler,
   errorHandler
 } = require('./src/middleware/commonMiddleware');
 const serverInfoRoutes = require('./src/routes/serverInfoRoutes');
+const redeemRoutes = require('./src/routes/redeemRoutes');
 const authRoutes = require('./src/routes/authRoutes');
 const matchmakingRoutes = require('./src/routes/matchmakingRoutes');
 const inventoryRoutes = require('./src/routes/inventoryRoutes');
@@ -19,11 +22,14 @@ const liveRoutes = require('./src/routes/liveRoutes');
 const logApiRoutes = require('./src/routes/logApiRoutes');
 const gameDataController = require('./src/controllers/gameDataController');
 const { repairAllPlayerCurrencies } = require('./src/services/currencyService');
+const { ensureDefaultCodesSeeded } = require('./src/services/redeemService');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 
 app.use(cors());
+app.use(rateLimiter);
+app.use(gzipJsonResponse);
 app.use(express.json({ limit: '5mb' }));
 app.use(express.urlencoded({ extended: true, limit: '5mb' }));
 app.use(requestLogger);
@@ -67,6 +73,7 @@ app.get('/', (_req, res) => {
 
 // API Routes
 app.use('/api/serverinfo', serverInfoRoutes);
+app.use('/api/redeem', redeemRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/matchmaking', matchmakingRoutes);
 app.use('/api/inventory', inventoryRoutes);
@@ -93,13 +100,31 @@ async function start() {
     })
     .catch((err) => console.warn('[Mirage API] Currency repair skipped:', err.message));
 
+  // Seed default redeem codes (MIRAGEWELCOME, MIRAGEPOT5) if not present
+  ensureDefaultCodesSeeded().catch(() => {});
+
   server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`[Mirage API] Listening on http://0.0.0.0:${PORT}`);
   });
+
+  // Prevent hung connections and align timeouts for stable keep-alive handling
+  server.keepAliveTimeout = 65000;
+  server.headersTimeout = 66000;
+  server.requestTimeout = 30000;
 }
+
+// Global safety nets so a stray async error does not crash the server process
+process.on('unhandledRejection', (reason) => {
+  console.error('[Mirage API] Unhandled Rejection:', reason?.message || reason);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('[Mirage API] Uncaught Exception:', err?.message || err);
+});
 
 async function shutdown(signal) {
   console.log(`[Mirage API] Received ${signal}, shutting down...`);
+  clearReconnectTimer();
   try {
     if (server) {
       await new Promise((resolve) => server.close(resolve));

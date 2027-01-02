@@ -1,5 +1,41 @@
 const serverInfoService = require('../services/serverInfoService');
+const { getCachedServerInfoDoc, updateBroadcast } = require('../services/broadcastCache');
 const { sendSuccess, sendError } = require('../utils/response');
+
+async function getBroadcast(_req, res, next) {
+  try {
+    const doc = await getCachedServerInfoDoc();
+    return sendSuccess(res, {
+      text: doc && doc.AnnouncementOnline !== undefined ? String(doc.AnnouncementOnline) : 'ยินดีต้อนรับเข้าสู่Mirage! หากพบเจอปัญหาอะไรสามารถแจ้งได้ในดิสคอส! Welcome to Mirage! If you run into any issues, feel free to let us know on Discord!',
+      version: (doc && doc.AnnouncementVersion) || '1.0.1',
+      activePopUp: doc && doc.ActivePopUp !== undefined ? Boolean(doc.ActivePopUp) : true
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function setBroadcast(req, res, next) {
+  try {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const text = body.text !== undefined ? body.text : body.AnnouncementOnline;
+    if (text === undefined) {
+      return sendError(res, 'text (or AnnouncementOnline) is required.', 400);
+    }
+    const updated = await updateBroadcast({
+      text,
+      version: body.version ?? body.AnnouncementVersion,
+      activePopUp: body.activePopUp ?? body.ActivePopUp
+    });
+    return sendSuccess(res, {
+      text: updated.AnnouncementOnline,
+      version: updated.AnnouncementVersion,
+      activePopUp: updated.ActivePopUp
+    });
+  } catch (err) {
+    next(err);
+  }
+}
 
 async function getAll(req, res, next) {
   try {
@@ -51,4 +87,4 @@ async function remove(req, res, next) {
   }
 }
 
-module.exports = { getAll, getOne, upsert, remove };
+module.exports = { getBroadcast, setBroadcast, getAll, getOne, upsert, remove };

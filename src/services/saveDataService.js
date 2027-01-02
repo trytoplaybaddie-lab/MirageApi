@@ -1,5 +1,6 @@
 const Player = require('../models/Player');
 const { buildBalanceObject, normalizeCurrency } = require('./currencyService');
+const { getNormalizedPlayerLevel } = require('./levelService');
 
 const SAVE_KEYS = [
   'characterSlot',
@@ -40,10 +41,12 @@ function buildSaveDocument(player) {
       GSID: player.playerId || player.steamId,
       displayName: player.displayName || player.username || player.steamId
     },
-    Level: player.level || 100,
-    Exp: player.exp || 999999,
-    level: player.level || 100,
-    exp: player.exp || 999999,
+    Level: getNormalizedPlayerLevel(player).level,
+    Exp: getNormalizedPlayerLevel(player).exp,
+    NextLevelExp: getNormalizedPlayerLevel(player).nextLevelExp,
+    level: getNormalizedPlayerLevel(player).level,
+    exp: getNormalizedPlayerLevel(player).exp,
+    nextLevelExp: getNormalizedPlayerLevel(player).nextLevelExp,
     role: player.role || 'survivor',
     characterSlot: player.characterSlot || {},
     slots: player.characterSlot || {},

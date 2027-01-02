@@ -10,6 +10,9 @@ const inventoryAll = require('../utils/inventoryall');
 const currencyService = require('../services/currencyService');
 const saveDataService = require('../services/saveDataService');
 const matchmakingService = require('../services/matchmakingService');
+const levelService = require('../services/levelService');
+const { getCachedServerInfoDoc } = require('../services/broadcastCache');
+const { sendCachedJson } = require('../middleware/commonMiddleware');
 const liveExtendedRoutes = require('./liveExtendedRoutes');
 const { resolvePlayerByToken } = require('../middleware/authMiddleware');
 
@@ -48,7 +51,7 @@ function buildServerInfoDoc(doc) {
       IsOnline: true,
       IsDevOnline: false,
       AnnouncementVersion: '1.0.0',
-      AnnouncementOnline: 'Welcome to HSHO:Mirage Private Server!',
+      AnnouncementOnline: 'ยินดีต้อนรับเข้าสู่Mirage! หากพบเจอปัญหาอะไรสามารถแจ้งได้ในดิสคอส! Welcome to Mirage! If you run into any issues, feel free to let us know on Discord!',
       AnnouncementOffline: '',
       ActivePopUp: true,
       clientPatch: 0
@@ -61,7 +64,7 @@ function buildServerInfoDoc(doc) {
     IsOnline: doc.IsOnline ?? true,
     IsDevOnline: doc.IsDevOnline ?? false,
     AnnouncementVersion: doc.AnnouncementVersion || '1.0.0',
-    AnnouncementOnline: doc.AnnouncementOnline !== undefined ? doc.AnnouncementOnline : 'Welcome to HSHO:Mirage Private Server!',
+    AnnouncementOnline: doc.AnnouncementOnline !== undefined ? doc.AnnouncementOnline : 'ยินดีต้อนรับเข้าสู่Mirage! หากพบเจอปัญหาอะไรสามารถแจ้งได้ในดิสคอส! Welcome to Mirage! If you run into any issues, feel free to let us know on Discord!',
     AnnouncementOffline: doc.AnnouncementOffline || '',
     ActivePopUp: doc.ActivePopUp ?? true,
     clientPatch: doc.clientPatch ?? 0
@@ -81,7 +84,7 @@ router.post('/player/authen', async (req, res, next) => {
 
 router.all('/player/gameplay/checkversion', async (_req, res, next) => {
   try {
-    const doc = getDBStatus().connected ? await ServerInfo.findOne().lean() : null;
+    const doc = await getCachedServerInfoDoc();
     const serverInfo = buildServerInfoDoc(doc);
     return res.status(200).json({
       status: serverInfo.IsOnline ? 1 : 0,
@@ -284,7 +287,7 @@ function handleListAllItems(_req, res) {
     });
     _listAllCountRef = totalCheck;
   }
-  return res.status(200).type('application/json').send(_listAllJsonCache);
+  return sendCachedJson(req, res, _listAllJsonCache, 300);
 }
 router.all('/item/listall', handleListAllItems);
 router.all('/ilem/listall', handleListAllItems);
@@ -523,29 +526,92 @@ router.all('/player/sticker/edit', async (req, res, next) => {
 router.all('/player/playerstat/get', async (req, res) => {
   let balance = currencyService.buildBalanceObject(null);
   let playerRecord = {};
+  let levelInfo = levelService.getNormalizedPlayerLevel(null);
   if (getDBStatus().connected) {
     const resolved = await resolvePlayerByToken(req);
     if (resolved.player) {
       balance = currencyService.buildBalanceObject(resolved.player);
       playerRecord = resolved.player.playerRecord || {};
+      levelInfo = levelService.getNormalizedPlayerLevel(resolved.player);
     }
   }
   return res.status(200).json({
     status: 1,
     ...balance,
-    Level: 100,
-    Exp: 999999,
-    level: 100,
-    exp: 999999,
+    Level: levelInfo.level,
+    Exp: levelInfo.exp,
+    NextLevelExp: levelInfo.nextLevelExp,
+    level: levelInfo.level,
+    exp: levelInfo.exp,
+    nextLevelExp: levelInfo.nextLevelExp,
     data: {
       playerRecord,
       ...balance,
-      Level: 100,
-      Exp: 999999,
-      level: 100,
-      exp: 999999
+      Level: levelInfo.level,
+      Exp: levelInfo.exp,
+      NextLevelExp: levelInfo.nextLevelExp,
+      level: levelInfo.level,
+      exp: levelInfo.exp,
+      nextLevelExp: levelInfo.nextLevelExp,
+      potsPerLevel: levelInfo.potsPerLevel
     }
   });
+});
+
+// Player Level endpoints: grants 5 Greedy Pots per level gained
+router.all('/player/level', async (req, res) => {
+  let playerDoc = null;
+  if (getDBStatus().connected) {
+    const resolved = await resolvePlayerByToken(req);
+    playerDoc = resolved.player || null;
+  }
+  const levelInfo = levelService.getNormalizedPlayerLevel(playerDoc);
+  return res.status(200).json({
+    status: 1,
+    data: {
+      ...levelInfo,
+      lootBoxAmount: playerDoc?.inventory?.lootBoxAmount ?? 0,
+      totalLevelUpPots: playerDoc?.totalLevelUpPots ?? 0
+    }
+  });
+});
+
+router.post('/player/level/add-exp', async (req, res, next) => {
+  try {
+    const player = await getPlayerFromRequest(req, res);
+    if (!player) return;
+    const rawExp = Number((req.body && (req.body.exp ?? req.body.amount)) || 0);
+    if (!Number.isFinite(rawExp) || rawExp <= 0) {
+      return res.status(400).json({ status: 0, error: 'Positive exp amount is required.' });
+    }
+    const result = levelService.calculateLevelUp(player, rawExp);
+    const updateQuery = { $set: { ...result.updateSet, lastOnline: new Date() } };
+    if (Object.keys(result.updateInc).length > 0) updateQuery.$inc = result.updateInc;
+
+    const updated = await Player.findOneAndUpdate(
+      { steamId: player.steamId },
+      updateQuery,
+      { new: true }
+    ).lean();
+
+    return res.status(200).json({
+      status: 1,
+      message: result.levelsGained > 0
+        ? `Level up! +${result.levelsGained} level(s), awarded ${result.potsAwarded} Greedy Pots.`
+        : `Added ${result.expGained} EXP.`,
+      data: {
+        previousLevel: result.previousLevel,
+        level: result.level,
+        exp: result.exp,
+        nextLevelExp: result.nextLevelExp,
+        levelsGained: result.levelsGained,
+        potsAwarded: result.potsAwarded,
+        lootBoxAmount: updated?.inventory?.lootBoxAmount ?? 0
+      }
+    });
+  } catch (err) {
+    next(err);
+  }
 });
 
 router.all('/player/gethan', async (req, res) => {
@@ -611,15 +677,46 @@ function inferTagsForItem(itemId, category) {
   return [...tags];
 }
 
+function getPriceForCategory(category) {
+  switch (String(category || '').toLowerCase()) {
+    case 'bundle':
+    case 'bundles':
+      return 3000;
+    case 'character':
+    case 'characters':
+      return 2500;
+    case 'skin':
+    case 'skins':
+    case 'costume':
+    case 'costumes':
+    case 'effect':
+    case 'effects':
+      return 2000;
+    case 'head':
+    case 'heads':
+    case 'back':
+    case 'backs':
+    case 'pose':
+    case 'poses':
+    case 'ritual':
+    case 'rituals':
+    case 'cosmeticconsume':
+      return 1800;
+    default:
+      return 1500;
+  }
+}
+
 function buildVirtualGood(itemId, category) {
+  const price = getPriceForCategory(category);
   return {
     shortCode: itemId,
     id: itemId,
     category,
     tags: inferTagsForItem(itemId, category),
-    price: 0,
-    currencyCosts: { COIN: 0, GEM: 0, TOKEN: 0 },
-    isFree: true,
+    price,
+    currencyCosts: { COIN: price, GEM: price, TOKEN: price },
+    isFree: false,
     unlocked: true
   };
 }
@@ -677,32 +774,37 @@ async function getBalanceForRequest(req) {
   return currencyService.buildBalanceObject(null);
 }
 
-// Original Mirage store shelf builder matching the exact storeType & productListingOnShelfWithTitle
-// structure expected by the game client's Store UI. All products come from Mirage's own inventory-bundle.json.
+// Full game store shelf builder: pulls ALL items across every category in Mirage's inventory-bundle.json
+// with minimum price 1,500+ (cached & pre-serialized for low Render CPU/bandwidth usage).
 let _storeShelvesCache = null;
+let _storeListJsonCache = null;
+let _productListingJsonCache = null;
 function buildStoreShelves() {
   if (_storeShelvesCache) return _storeShelvesCache;
   const inv = inventoryAll.getInventoryAll();
   const nowIso = '2026-01-01T00:00:00+07:00';
 
-  const makeListing = (shortCode, category, currencyType = 1, price = 500, tags = []) => ({
-    _id: shortCode,
-    title: shortCode,
-    description: shortCode,
-    shortCode,
-    steamProductId: '',
-    imageURL: '',
-    tags: [category, ...tags],
-    isActive: true,
-    itemsInBundle: [{ amount: 1, shortCode }],
-    maxQuantityPerUser: null,
-    priceTags: [{ currencyType, price }],
-    discountPriceTags: [],
-    listingPolicy: { type: 1, startAt: nowIso },
-    discountPolicy: {},
-    createdAt: nowIso,
-    updatedAt: nowIso
-  });
+  const makeListing = (shortCode, category, currencyType = 1, price = 1500, tags = []) => {
+    const safePrice = Math.max(1500, Number(price) || 1500);
+    return {
+      _id: shortCode,
+      title: shortCode,
+      description: shortCode,
+      shortCode,
+      steamProductId: '',
+      imageURL: '',
+      tags: [category, ...tags],
+      isActive: true,
+      itemsInBundle: [{ amount: 1, shortCode }],
+      maxQuantityPerUser: null,
+      priceTags: [{ currencyType, price: safePrice }],
+      discountPriceTags: [],
+      listingPolicy: { type: 1, startAt: nowIso },
+      discountPolicy: {},
+      createdAt: nowIso,
+      updatedAt: nowIso
+    };
+  };
 
   const makeShelf = (shortCode, title, storeType, listings) => ({
     _id: shortCode,
@@ -717,22 +819,32 @@ function buildStoreShelves() {
   });
 
   const lootboxListings = [
-    makeListing('Default_Gacha', 'gacha', 2, 210, ['Gacha']),
-    makeListing('Bullet_Gacha', 'gacha', 2, 210, ['Gacha'])
+    makeListing('Default_Gacha', 'gacha', 2, 1500, ['Gacha']),
+    makeListing('Bullet_Gacha', 'gacha', 2, 1500, ['Gacha'])
   ];
   const featuredListings = [
-    ...inv.bundles.slice(0, 12).map((id) => makeListing(id, 'bundle', 1, 500, ['featured'])),
-    ...inv.characters.slice(0, 12).map((id) => makeListing(id, 'character', 1, 1000, ['featured']))
+    ...inv.bundles.map((id) => makeListing(id, 'bundle', 1, 3000, ['featured'])),
+    ...inv.characters.map((id) => makeListing(id, 'character', 1, 2500, ['featured', id.startsWith('Hunter_') ? 'hunter' : 'survivor']))
   ];
   const directListings = [
-    ...inv.characters.map((id) => makeListing(id, 'character', 1, 1000, [id.startsWith('Hunter_') ? 'hunter' : 'survivor'])),
-    ...inv.skins.slice(0, 40).map((id) => makeListing(id, 'skin', 1, 800)),
-    ...inv.perks.slice(0, 40).map((id) => makeListing(id, 'perk', 1, 300)),
-    ...inv.effects.map((id) => makeListing(id, 'effect', 1, 600, ['hunter']))
+    ...inv.characters.map((id) => makeListing(id, 'character', 1, 2500, [id.startsWith('Hunter_') ? 'hunter' : 'survivor'])),
+    ...inv.skins.map((id) => makeListing(id, 'skin', 1, 2000)),
+    ...inv.perks.map((id) => makeListing(id, 'perk', 1, 1500)),
+    ...inv.effects.map((id) => makeListing(id, 'effect', 1, 2000, ['hunter'])),
+    ...inv.poses.map((id) => makeListing(id, 'pose', 1, 1800)),
+    ...inv.emotes.map((id) => makeListing(id, 'emote', 1, 1500)),
+    ...inv.profiles.map((id) => makeListing(id, 'profile', 1, 1500)),
+    ...inv.stickers.map((id) => makeListing(id, 'sticker', 1, 1500)),
+    ...inv.rituals.map((id) => makeListing(id, 'ritual', 1, 1800)),
+    ...inv.cosmeticconsume.map((id) => makeListing(id, 'cosmeticconsume', 1, 1800)),
+    ...inv.items.map((id) => makeListing(id, 'item', 1, 1500))
   ];
-  const amethystListings = inv.skins.slice(0, 30).map((id) => makeListing(id, 'skin', 2, 400, ['amethyst']));
-  const amuletListings = inv.costumes.slice(0, 30).map((id) => makeListing(id, 'costume', 3, 500, ['amulet']));
-  const webinfluListings = inv.heads.slice(0, 20).map((id) => makeListing(id, 'head', 1, 450, ['webinflu']));
+  const amethystListings = inv.skins.map((id) => makeListing(id, 'skin', 2, 2000, ['amethyst']));
+  const amuletListings = inv.costumes.map((id) => makeListing(id, 'costume', 3, 2000, ['amulet']));
+  const webinfluListings = [
+    ...inv.heads.map((id) => makeListing(id, 'head', 1, 1800, ['webinflu'])),
+    ...inv.backs.map((id) => makeListing(id, 'back', 1, 1800, ['webinflu']))
+  ];
 
   _storeShelvesCache = [
     makeShelf('recommend_store', 'Featured Store', 1, featuredListings),
@@ -742,30 +854,23 @@ function buildStoreShelves() {
     makeShelf('amulet_store', 'Amulet Store', 9, amuletListings),
     makeShelf('webinflu_store', 'Web Influencer Store', 10, webinfluListings)
   ];
-  return _storeShelvesCache;
-}
 
-router.all('/store/list', async (_req, res) => {
-  const store = buildStoreShelves();
-  return res.json({
+  _storeListJsonCache = JSON.stringify({
     status: true,
     data: {
       next: {},
       previous: {},
-      store
+      store: _storeShelvesCache
     }
   });
-});
 
-router.all('/productlisting/list', async (_req, res) => {
-  const shelves = buildStoreShelves();
   const productListing = {};
-  for (const shelf of shelves) {
+  for (const shelf of _storeShelvesCache) {
     for (const item of shelf.productListingOnShelfWithTitle) {
       productListing[item._id] = item;
     }
   }
-  return res.json({
+  _productListingJsonCache = JSON.stringify({
     status: true,
     data: {
       next: {},
@@ -774,6 +879,18 @@ router.all('/productlisting/list', async (_req, res) => {
       productListing
     }
   });
+
+  return _storeShelvesCache;
+}
+
+router.all('/store/list', async (req, res) => {
+  buildStoreShelves();
+  return sendCachedJson(req, res, _storeListJsonCache, 300);
+});
+
+router.all('/productlisting/list', async (req, res) => {
+  buildStoreShelves();
+  return sendCachedJson(req, res, _productListingJsonCache, 300);
 });
 
 router.all('/store/ghostmarket/list', async (_req, res) => {
@@ -1433,6 +1550,7 @@ router.all('/matchmaking/regions', (_req, res) => res.json({ status: 1, data: ma
 
 router.all('/player/gameplay/endgameresult', async (req, res, next) => {
   try {
+    let levelUpInfo = null;
     if (getDBStatus().connected) {
       const resolved = await resolvePlayerByToken(req);
       if (resolved.player) {
@@ -1447,19 +1565,35 @@ router.all('/player/gameplay/endgameresult', async (req, res, next) => {
           : {};
         const extraUpdate = saveDataService.extractSaveUpdate(cleaned, resolved.player);
 
-        await Player.findOneAndUpdate(
-          { steamId: resolved.player.steamId },
-          {
-            $set: {
-              ...extraUpdate,
-              playerRecord: { ...existingRecord, lastMatch: cleaned, lastMatchAt: new Date() },
-              lastOnline: new Date()
-            }
+        // Award match EXP and grant 5 Greedy Pots per level gained
+        const rawMatchExp = Number(cleaned.expGained ?? cleaned.matchExp ?? cleaned.exp ?? levelService.DEFAULT_MATCH_EXP);
+        const matchExp = Number.isFinite(rawMatchExp) && rawMatchExp > 0 ? Math.min(rawMatchExp, 5000) : levelService.DEFAULT_MATCH_EXP;
+        const lvResult = levelService.calculateLevelUp(resolved.player, matchExp);
+        levelUpInfo = {
+          previousLevel: lvResult.previousLevel,
+          level: lvResult.level,
+          exp: lvResult.exp,
+          nextLevelExp: lvResult.nextLevelExp,
+          levelsGained: lvResult.levelsGained,
+          potsAwarded: lvResult.potsAwarded
+        };
+
+        const updateQuery = {
+          $set: {
+            ...extraUpdate,
+            ...lvResult.updateSet,
+            playerRecord: { ...existingRecord, lastMatch: cleaned, lastMatchAt: new Date() },
+            lastOnline: new Date()
           }
-        );
+        };
+        if (Object.keys(lvResult.updateInc).length > 0) {
+          updateQuery.$inc = lvResult.updateInc;
+        }
+
+        await Player.findOneAndUpdate({ steamId: resolved.player.steamId }, updateQuery);
       }
     }
-    return res.json({ status: 1, error: null, message: 'result saved' });
+    return res.json({ status: 1, error: null, message: 'result saved', levelUp: levelUpInfo });
   } catch (err) {
     next(err);
   }
@@ -1489,30 +1623,26 @@ router.all('/bonus/api/get_bonus_data', (_req, res) => res.json({ status: 1, dat
 // Edit `serverinfo.AnnouncementOnline` (and `AnnouncementVersion`) in MongoDB to update live.
 router.all('/notification/api/messages', async (req, res) => {
   const lang = String((req.query && req.query.lang) || (req.body && req.body.lang) || 'en').toLowerCase();
-  let text = 'Welcome to HSHO:Mirage Private Server!';
-  let version = '1.0.0';
+  let text = 'ยินดีต้อนรับเข้าสู่Mirage! หากพบเจอปัญหาอะไรสามารถแจ้งได้ในดิสคอส! Welcome to Mirage! If you run into any issues, feel free to let us know on Discord!';
+  let version = '1.0.1';
 
-  if (getDBStatus().connected) {
-    const doc = await ServerInfo.findOne().lean().catch(() => null);
-    if (doc) {
-      if (doc.AnnouncementOnline !== undefined) {
-        text = String(doc.AnnouncementOnline || '').trim();
-      }
-      if (doc.AnnouncementVersion) {
-        version = String(doc.AnnouncementVersion);
-      }
+  const doc = await getCachedServerInfoDoc();
+  if (doc) {
+    if (doc.AnnouncementOnline !== undefined) {
+      text = String(doc.AnnouncementOnline || '').trim();
+    }
+    if (doc.AnnouncementVersion) {
+      version = String(doc.AnnouncementVersion);
     }
   }
 
   if (!text) {
+    res.setHeader('Cache-Control', 'public, max-age=30');
     return res.status(204).end();
   }
 
   const id = `mirage_broadcast_${version}_${lang}`;
-  return res.status(200).json({
-    id,
-    text
-  });
+  return sendCachedJson(req, res, JSON.stringify({ id, text }), 30);
 });
 // ---------- MAILBOX (MATCHES HSHO Widget_Mailbox_Object / Widget_Mailbox_Popup / E_MaiBox_PayloadType) ----------
 const WELCOME_MAIL_ID = 'mirage_welcome_5000_v1';
