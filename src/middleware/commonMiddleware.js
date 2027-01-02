@@ -66,14 +66,9 @@ function gzipJsonResponse(req, res, next) {
   return next();
 }
 
-// Helper for serving pre-serialized JSON with ETag / 304 Not Modified
-function sendCachedJson(req, res, jsonString, maxAgeSec = 120) {
-  const etag = `"${crypto.createHash('sha1').update(jsonString).digest('hex').slice(0, 16)}"`;
-  res.setHeader('ETag', etag);
+// Helper for serving pre-serialized JSON with Cache-Control (always HTTP 200 for UE4 compatibility)
+function sendCachedJson(_req, res, jsonString, maxAgeSec = 120) {
   res.setHeader('Cache-Control', `public, max-age=${maxAgeSec}`);
-  if (req.headers['if-none-match'] === etag) {
-    return res.status(304).end();
-  }
   return res.status(200).type('application/json').send(jsonString);
 }
 

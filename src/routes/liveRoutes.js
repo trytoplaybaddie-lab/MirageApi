@@ -152,6 +152,8 @@ router.all('/player/inventory/getAll', async (req, res) => {
   let coin = 5000;
   let amethyst = 5000;
   let amulet = 5000;
+  let lootBoxAmount = 50;
+  let bulletAmount = 50;
 
   if (getDBStatus().connected) {
     const resolved = await resolvePlayerByToken(req);
@@ -159,6 +161,10 @@ router.all('/player/inventory/getAll', async (req, res) => {
       coin = resolved.player.coin ?? 5000;
       amethyst = resolved.player.amethyst ?? 5000;
       amulet = resolved.player.amulet ?? 5000;
+      if (resolved.player.inventory && typeof resolved.player.inventory === 'object') {
+        if (typeof resolved.player.inventory.lootBoxAmount === 'number') lootBoxAmount = resolved.player.inventory.lootBoxAmount;
+        if (typeof resolved.player.inventory.bulletAmount === 'number') bulletAmount = resolved.player.inventory.bulletAmount;
+      }
     }
   }
 
@@ -166,8 +172,8 @@ router.all('/player/inventory/getAll', async (req, res) => {
     status: 1,
     data: {
       ...state,
-      lootBoxAmount: 50,
-      bulletAmount: 50,
+      lootBoxAmount,
+      bulletAmount,
       coin,
       amethyst,
       amulet,
@@ -241,7 +247,7 @@ function buildTagsForBucket(bucket, itemId) {
 
 let _listAllJsonCache = null;
 let _listAllCountRef = -1;
-function handleListAllItems(_req, res) {
+function handleListAllItems(req, res) {
   const state = inventoryAll.getInventoryAll();
   const totalCheck = state.characters.length + state.skins.length + state.perks.length + state.items.length;
 
