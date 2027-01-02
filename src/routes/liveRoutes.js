@@ -823,28 +823,17 @@ function buildStoreShelves() {
     makeListing('Bullet_Gacha', 'gacha', 2, 1500, ['Gacha'])
   ];
   const featuredListings = [
-    ...inv.bundles.map((id) => makeListing(id, 'bundle', 1, 3000, ['featured'])),
-    ...inv.characters.map((id) => makeListing(id, 'character', 1, 2500, ['featured', id.startsWith('Hunter_') ? 'hunter' : 'survivor']))
+    ...inv.bundles.slice(0, 2).map((id) => makeListing(id, 'bundle', 1, 3000, ['featured'])),
+    ...inv.characters.slice(0, 1).map((id) => makeListing(id, 'character', 1, 2500, ['featured', id.startsWith('Hunter_') ? 'hunter' : 'survivor']))
   ];
   const directListings = [
-    ...inv.characters.map((id) => makeListing(id, 'character', 1, 2500, [id.startsWith('Hunter_') ? 'hunter' : 'survivor'])),
-    ...inv.skins.map((id) => makeListing(id, 'skin', 1, 2000)),
-    ...inv.perks.map((id) => makeListing(id, 'perk', 1, 1500)),
-    ...inv.effects.map((id) => makeListing(id, 'effect', 1, 2000, ['hunter'])),
-    ...inv.poses.map((id) => makeListing(id, 'pose', 1, 1800)),
-    ...inv.emotes.map((id) => makeListing(id, 'emote', 1, 1500)),
-    ...inv.profiles.map((id) => makeListing(id, 'profile', 1, 1500)),
-    ...inv.stickers.map((id) => makeListing(id, 'sticker', 1, 1500)),
-    ...inv.rituals.map((id) => makeListing(id, 'ritual', 1, 1800)),
-    ...inv.cosmeticconsume.map((id) => makeListing(id, 'cosmeticconsume', 1, 1800)),
-    ...inv.items.map((id) => makeListing(id, 'item', 1, 1500))
+    ...inv.characters.slice(0, 1).map((id) => makeListing(id, 'character', 1, 2500, [id.startsWith('Hunter_') ? 'hunter' : 'survivor'])),
+    ...inv.skins.slice(0, 1).map((id) => makeListing(id, 'skin', 1, 2000)),
+    ...inv.effects.slice(0, 1).map((id) => makeListing(id, 'effect', 1, 2000, ['hunter']))
   ];
-  const amethystListings = inv.skins.map((id) => makeListing(id, 'skin', 2, 2000, ['amethyst']));
-  const amuletListings = inv.costumes.map((id) => makeListing(id, 'costume', 3, 2000, ['amulet']));
-  const webinfluListings = [
-    ...inv.heads.map((id) => makeListing(id, 'head', 1, 1800, ['webinflu'])),
-    ...inv.backs.map((id) => makeListing(id, 'back', 1, 1800, ['webinflu']))
-  ];
+  const amethystListings = inv.skins.slice(1, 3).map((id) => makeListing(id, 'skin', 2, 2000, ['amethyst']));
+  const amuletListings = inv.costumes.slice(0, 2).map((id) => makeListing(id, 'costume', 3, 2000, ['amulet']));
+  const webinfluListings = inv.heads.slice(0, 2).map((id) => makeListing(id, 'head', 1, 1800, ['webinflu']));
 
   _storeShelvesCache = [
     makeShelf('recommend_store', 'Featured Store', 1, featuredListings),
@@ -1622,27 +1611,24 @@ router.all('/bonus/api/get_bonus_data', (_req, res) => res.json({ status: 1, dat
 // Reads `id` and `text` from JSON (HTTP 200), or hides banner on HTTP 204.
 // Edit `serverinfo.AnnouncementOnline` (and `AnnouncementVersion`) in MongoDB to update live.
 router.all('/notification/api/messages', async (req, res) => {
+  const DEFAULT_BROADCAST = 'ยินดีต้อนรับเข้าสู่Mirage! หากพบเจอปัญหาอะไรสามารถแจ้งได้ในดิสคอส! Welcome to Mirage! If you run into any issues, feel free to let us know on Discord!';
   const lang = String((req.query && req.query.lang) || (req.body && req.body.lang) || 'en').toLowerCase();
-  let text = 'ยินดีต้อนรับเข้าสู่Mirage! หากพบเจอปัญหาอะไรสามารถแจ้งได้ในดิสคอส! Welcome to Mirage! If you run into any issues, feel free to let us know on Discord!';
-  let version = '1.0.1';
+  let text = DEFAULT_BROADCAST;
+  let version = '1.0.2';
 
   const doc = await getCachedServerInfoDoc();
   if (doc) {
-    if (doc.AnnouncementOnline !== undefined) {
-      text = String(doc.AnnouncementOnline || '').trim();
+    const dbText = doc.AnnouncementOnline !== undefined ? String(doc.AnnouncementOnline || '').trim() : '';
+    if (dbText) {
+      text = dbText;
     }
     if (doc.AnnouncementVersion) {
       version = String(doc.AnnouncementVersion);
     }
   }
 
-  if (!text) {
-    res.setHeader('Cache-Control', 'public, max-age=30');
-    return res.status(204).end();
-  }
-
   const id = `mirage_broadcast_${version}_${lang}`;
-  return sendCachedJson(req, res, JSON.stringify({ id, text }), 30);
+  return res.status(200).json({ id, text });
 });
 // ---------- MAILBOX (MATCHES HSHO Widget_Mailbox_Object / Widget_Mailbox_Popup / E_MaiBox_PayloadType) ----------
 const WELCOME_MAIL_ID = 'mirage_welcome_5000_v1';
